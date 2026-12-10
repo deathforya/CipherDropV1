@@ -1,34 +1,44 @@
-// src/App.js
-import React, { useEffect } from "react";
-import { Routes, Route, useLocation } from "react-router-dom";
-
+import React, { useState } from "react";
 import LandingPage from "./components/LandingPage";
 import Sender from "./components/Sender";
 import Receiver from "./components/Receiver";
 
-export default function App() {
-  const location = useLocation();
 
-  // Auto SEO Page Title
-  useEffect(() => {
-    switch (location.pathname) {
-      case "/send":
-        document.title = "Send Secure File • CipherDrop";
-        break;
-      case "/receive":
-        document.title = "Receive Secure File • CipherDrop";
-        break;
-      default:
-        document.title = "CipherDrop • Secure File Transfer";
-    }
-  }, [location.pathname]);
+export default function App() {
+  const [page, setPage] = useState("landing");
+  const [sessionCreatedAt, setSessionCreatedAt] = useState(null);
+
+
+  const handleGoSender = () => {
+    setSessionCreatedAt(null); // Reset timer
+    setPage("sender");
+  };
+
+  const handleGoReceiver = () => {
+    setPage("receiver");
+  };
+
+
+  if (page === "sender") {
+    return (
+      <Sender 
+        onBack={() => setPage("landing")} 
+        onSessionCreated={(timestamp) => setSessionCreatedAt(timestamp)}
+        sessionCreatedAt={sessionCreatedAt}
+      />
+    );
+  }
+
+
+  if (page === "receiver") {
+    return <Receiver onBack={() => setPage("landing")} />;
+  }
+
 
   return (
-    <Routes>
-      <Route path="/" element={<LandingPage />} />
-      <Route path="/send" element={<Sender />} />
-      <Route path="/receive" element={<Receiver />} />
-      <Route path="*" element={<LandingPage />} />
-    </Routes>
+    <LandingPage
+      onGoSender={handleGoSender}
+      onGoReceiver={handleGoReceiver}
+    />
   );
 }

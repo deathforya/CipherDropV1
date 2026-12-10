@@ -1,7 +1,7 @@
 body {
   background: #f7f7f7;
   font-family: Arial, sans-serif;
-  padding: 0;
+  padding: 20px;
   margin: 0;
 }
 
@@ -633,28 +633,6 @@ input {
   font-size: 22px;
 }
 
-  h1 {
-    display: block;
-    font-size: 2em;
-    margin-block-start: 0.67em;
-    margin-block-end: 0.67em;
-    margin-inline-start: 0px;
-    margin-inline-end: 0px;
-    font-weight: bold;
-    unicode-bidi: isolate;
-    color:white;
-}
-p {
-    display: block;
-    margin-block-start: 1em;
-    margin-block-end: 1em;
-    margin-inline-start: 0px;
-    margin-inline-end: 0px;
-    unicode-bidi: isolate;
-    color: white;
-}
-
-
 .receiver-heading {
   font-size: 26px;
   font-weight: 700;
@@ -724,7 +702,7 @@ p {
 /* Primary button (receiver) */
 .receiver-primary-btn {
   width: 100%;
-  margin: 8px auto 0;
+  margin-top: 4px;
   border-radius: 8px;
   border: none;
   padding: 12px 14px;
@@ -764,7 +742,7 @@ p {
   width: 100%;
   height: 8px;
   border-radius: 999px;
-  background: #295490;
+  background: #1f2937;
   overflow: hidden;
 }
 
@@ -778,7 +756,7 @@ p {
   margin-top: 6px;
   text-align: center;
   font-size: 13px;
-  color: #10d354;
+  color: #bbf7d0;
   font-weight: 600;
 }
 
@@ -1099,7 +1077,7 @@ p {
 
 .sender-timer-text {
   font-size: 13px;
-  color: #e78515;
+  color: #fed7aa;
   margin: 0;
 }
 
@@ -1107,361 +1085,4 @@ p {
   font-weight: 700;
   color: #fb923c;
   font-family: monospace;
-}
-
-/* === UNIVERSAL RESPONSIVE LAYOUT (PHONES + TABLETS, BOTH ORIENTATIONS) === */
-
-/* Base: no horizontal scroll */
-html,
-body {
-  max-width: 100%;
-  overflow-x: hidden;
-}
-
-/* Shared containers */
-.sender-page-main,
-.receiver-page-main,
-.landing-hero,
-.landing-section,
-.landing-footer {
-  width: 100%;
-}
-
-.sender-page-inner,
-.receiver-page-inner,
-.landing-hero-inner,
-.landing-section-inner {
-  width: 100%;
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 0 16px;
-  box-sizing: border-box;
-}
-
-/* Phones (<= 640px) */
-@media (max-width: 640px) {
-  .app-nav {
-    padding: 10px 16px;
-  }
-
-  .app-logo-text {
-    font-size: 18px;
-  }
-
-  .app-back-button {
-    font-size: 12px;
-    padding: 4px 8px;
-  }
-
-  .sender-page-main,
-  .receiver-page-main,
-  .landing-hero,
-  .landing-section {
-    padding: 24px 0;
-  }
-
-  .sender-page-inner,
-  .receiver-page-inner,
-  .landing-hero-inner,
-  .landing-section-inner {
-    max-width: 480px;
-    padding: 0 12px;
-  }
-
-  .sender-heading,
-  .receiver-heading,
-  .landing-hero-title {
-    font-size: 24px;
-  }
-
-  .sender-subtitle,
-  .receiver-subtitle,
-  .landing-hero-subtitle {
-    font-size: 14px;
-  }
-
-  .sender-upload-box {
-    width: 100%;
-    max-width: 100%;
-    padding: 32px 12px;
-    box-sizing: border-box;
-  }
-
-  .sender-upload-icon-circle {
-    width: 56px;
-    height: 56px;
-    font-size: 24px;
-  }
-
-  .sender-file-section {
-    margin-top: 24px;
-  }
-
-  .sender-file-card {
-    padding: 10px 12px;
-  }
-
-  .sender-file-icon {
-    width: 36px;
-    height: 36px;
-    font-size: 9px;
-  }
-
-  .sender-file-name {
-    font-size: 13px;
-  }
-
-  .sender-file-size {
-    font-size: 11px;
-  }
-
-  .sender-primary-btn,
-  .sender-secondary-btn,
-  .receiver-primary-btn,
-  .receiver-secondary-btn-modern,
-  .landing-hero-cta-primary,
-  .landing-hero-cta-secondary {
-    font-size: 14px;
-    padding: 12px 14px;
-  }
-
-  .sender-code-modern {
-    font-size: 22px;
-    letter-spacing: 0.18em;
-  }
-
-  .sender-progress-track,
-  .receiver-progress-track-modern {
-    height: 6px;
-  }
-
-  .sender-progress-text,
-  .receiver-progress-text-modern {
-    font-size: 12px;
-  }
-
-  .receiver-card {
-    padding: 24px 16px;
-  }
-
-  .receiver-lock-icon-circle {
-    width: 40px;
-    height: 40px;
-    font-size: 20px;
-  }
-
-  .receiver-info-banner {
-    padding: 8px 10px;
-    font-size: 12px;
-  }
-
-  .receiver-file-name,
-  .receiver-file-size {
-    font-size: 12px;
-  }
-
-  .receiver-back-link {
-    font-size: 13px;
-    margin-bottom: 16px;
-  }
-
-  .landing-stats-row,
-  .landing-feature-grid,
-  .landing-security-grid {
-    display: block;
-  }
-
-  .landing-stat-card,
-  .landing-feature-card,
-  .landing-security-item {
-    width: 100%;
-    max-width: 100%;
-    margin-bottom: 12px;
-    box-sizing: border-box;
-  }
-
-  .landing-hero {
-    padding: 40px 16px 24px;
-  }
-
-  .landing-nav-links {
-    gap: 6px;
-    margin-left: auto;
-    margin-right: 4px;
-    flex-wrap: nowrap;
-  }
-
-  .landing-nav-link {
-    font-size: 12px;
-    padding: 4px 6px;
-  }
-
-  .landing-nav-cta {
-    font-size: 12px;
-    padding: 6px 10px;
-  }
-}
-
-/* Tablets (641px - 1024px) */
-@media (min-width: 641px) and (max-width: 1024px) {
-  .sender-page-inner,
-  .receiver-page-inner,
-  .landing-hero-inner,
-  .landing-section-inner {
-    max-width: 720px;
-  }
-
-  .sender-heading,
-  .receiver-heading {
-    font-size: 28px;
-  }
-
-  .sender-upload-box {
-    padding: 40px 20px;
-  }
-
-  .sender-code-modern {
-    font-size: 24px;
-  }
-
-  .landing-stats-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .landing-feature-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-/* Small-height landscape (phones/tablets sideways) */
-@media (max-height: 500px) and (orientation: landscape) {
-  .sender-page-main,
-  .receiver-page-main,
-  .landing-hero,
-  .landing-section {
-    padding: 12px 0;
-  }
-
-  .sender-page-inner,
-  .receiver-page-inner,
-  .landing-hero-inner,
-  .landing-section-inner {
-    max-width: 100%;
-    padding: 0 12px;
-  }
-
-  .sender-upload-box,
-  .receiver-card {
-    width: 100%;
-    max-width: 100%;
-  }
-}
-/* Ensure top-right nav buttons (including Get Started) are visible on mobile */
-@media (max-width: 640px) {
-  .app-nav {
-    flex-wrap: wrap;
-    row-gap: 8px;
-  }
-
-  .landing-nav-links {
-    display: flex;
-    flex-wrap: wrap;       /* allow Security / Contact / Get Started to wrap */
-    justify-content: flex-end;
-    max-width: 100%;
-  }
-
-  .landing-nav-link,
-  .landing-nav-cta {
-    font-size: 12px;
-    padding: 4px 8px;
-  }
-}
-/* Center and inset 'Create Secure Link' button */
-.sender-primary-btn {
-  display: block;
-  width: 100%;
-  max-width: 320px;       /* adjust width as you like */
-  margin: 16px auto 0;    /* center horizontally */
-}
-/* ==== SPEED + ETA STATS (Matching Neon Theme) ==== */
-
-.transfer-speed-box {
-  margin-top: 10px;
-  text-align: center;
-}
-
-.transfer-speed-text {
-  font-size: 13px;
-  color: #bbf7d0; /* neon green tint */
-  font-weight: 600;
-  margin-top: 6px;
-  letter-spacing: 0.3px;
-}
-
-@media (max-width: 640px) {
-  .transfer-speed-text {
-    font-size: 12px;
-  }
-}
-
-/* Remove single file button */
-.sender-file-remove {
-  background: transparent;
-  border: none;
-  color: #ff4d4d;
-  font-size: 20px;
-  cursor: pointer;
-  padding: 0 8px;
-  margin-left: auto;
-  transition: 0.2s;
-}
-
-.sender-file-remove:hover {
-  color: #ff1a1a;
-  transform: scale(1.2);
-}
-
-/* Clear All button */
-.sender-clear-btn {
-  background: #333;
-  color: white;
-  border: none;
-  padding: 10px 15px;
-  border-radius: 6px;
-  margin-top: 12px;
-  cursor: pointer;
-  font-size: 14px;
-  transition: 0.2s;
-  width: fit-content;
-}
-
-.sender-clear-btn:hover {
-  background: #444;
-  transform: translateY(-1px);
-}
-
-/* Improve file card layout */
-.sender-file-card {
-  display: flex;
-  align-items: center;
-  background: #242424;
-  padding: 10px;
-  border-radius: 8px;
-  margin-bottom: 8px;
-}
-
-.sender-file-info {
-  flex-grow: 1;
-  padding: 0 10px;
-}
-
-.sender-file-icon {
-  background: #3a3a3a;
-  padding: 12px;
-  border-radius: 6px;
-  font-size: 14px;
-  font-weight: bold;
-  color: #fff;
 }

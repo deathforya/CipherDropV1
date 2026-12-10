@@ -1,511 +1,431 @@
-// client/src/components/Receiver.jsx
-
 import React, { useState, useRef } from "react";
-import { useNavigate } from "react-router-dom";
-import { getSessionDetails } from "../api/api";
-import { generateECDHKeyPair, deriveAESKey } from "../utils/crypto";
-import { createSignalingSocket } from "../utils/signal";
-import { setupReceiverPeerConnection } from "../utils/receiverConnection";
-import { startQuicReceive } from "../utils/quicReceiver";
-import { getConfig } from "../api/api";
-import { WorkerPool } from "../utils/workerPool";
+import io from "socket.io-client";
+import { checkSession } from "../api/api";
+import { generateECDHKeyPair, deriveAESKey, decryptChunk } from "../utils/crypto";
+import { createPeerConnection } from "../utils/webrtc";
 
-const formatBytes = (bytes, decimals = 2) => {
-  if (bytes === 0) return "0 Bytes";
-  const k = 1024;
-  const sizes = ["Bytes", "KB", "MB", "GB", "TB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(decimals)) + " " + sizes[i];
-};
 
-// -------------------------
-// CONNECTION LABEL MAPPER
-// -------------------------
-const connectionPathLabel = (path) => {
-  if (path === "local") return "Direct (Local/LAN)";
-  if (path === "stun") return "Direct (STUN P2P)";
-  if (path === "turn") return "Relay (TURN)";
-  if (path === "webtransport") return "High-Speed (WebTransport)";
-  return "Detecting…";
-};
-
-export default function Receiver() {
-  const navigate = useNavigate();
-
+export default function Receiver({ onBack }) {
   const [code, setCode] = useState("");
   const [status, setStatus] = useState("idle");
-  const [error, setError] = useState("");
-
-  const [summaryName, setSummaryName] = useState("");
-  const [summarySize, setSummarySize] = useState(0);
-
   const [progress, setProgress] = useState(0);
-  const [speedText, setSpeedText] = useState("");
-  const [etaText, setEtaText] = useState("");
+  const [error, setError] = useState("");
+  const [receivedFileName, setReceivedFileName] = useState("");
+  const [receivedFileSize, setReceivedFileSize] = useState(0);
 
-  const [connectionPath, setConnectionPath] = useState("detecting");
 
-  const socketRef = useRef(null);
+  const socketRef = useRef();
   const pcRef = useRef(null);
+  const pcReadyRef = useRef(false);
 
-  const keyPairRef = useRef(null);
+
+  const keyPairRef = useRef();
   const aesKeyRef = useRef(null);
-  const aesKeyRawRef = useRef(null);
 
+
+  const receivedChunks = useRef([]);
+  const chunkQueue = useRef([]);
+  const iceQueue = useRef([]);
   const fileMetaRef = useRef(null);
-  const filesMetaRef = useRef([]);
-  const receivedChunksRef = useRef([]);
+  const chunksReceivedRef = useRef(0);
 
-  const receivedBytesRef = useRef(0);
-  const lastBytesRef = useRef(0);
-  const lastTimestampRef = useRef(Date.now());
-  const smoothSpeedRef = useRef(0);
 
-  const iceQueueRef = useRef([]);
-  const transferDoneRef = useRef(false);
-  const decryptPoolRef = useRef(null);
-
-  const goBackHome = () => navigate("/");
-
-  const handleCodeChange = (e) => {
-    setCode(e.target.value.toUpperCase());
-    setError("");
-  };
-
-  // ---------------------------
-  // JOIN SESSION
-  // ---------------------------
   async function join() {
     if (!code.trim()) {
-      setError("Enter a valid code");
+      setError("Please enter a session code");
       return;
     }
 
-    // Clean previous
-    if (pcRef.current) pcRef.current.close();
-    if (socketRef.current) socketRef.current.disconnect();
-    if (decryptPoolRef.current) {
-      decryptPoolRef.current.terminate();
-      decryptPoolRef.current = null;
-    }
-
-    // Reset all refs
-    fileMetaRef.current = null;
-    filesMetaRef.current = [];
-    receivedChunksRef.current = [];
-    receivedBytesRef.current = 0;
-
-    smoothSpeedRef.current = 0;
-    lastBytesRef.current = 0;
-    lastTimestampRef.current = Date.now();
-
-    iceQueueRef.current = [];
-    transferDoneRef.current = false;
-
-    setStatus("waiting");
-    setProgress(0);
-    setConnectionPath("detecting");
-    setError("");
-
     try {
-      // Validate session
-      const response = await getSessionDetails(code);
+      setStatus("waiting");
+      setError("");
+
+      const response = await checkSession(code);
       if (!response.data.ok) {
-        setError("Invalid or expired code");
+        setError("Invalid or expired code!");
         setStatus("error");
         return;
       }
 
-      // Connect socket.io
-      const BACKEND =
-        process.env.REACT_APP_BACKEND_URL || "http://localhost:5000";
+      console.log("Session OK!");
 
-      const socket = createSignalingSocket(BACKEND);
-      socketRef.current = socket;
+      socketRef.current = io((process.env.REACT_APP_API_URL || "http://localhost:5000"), {
+        reconnection: true,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
+        reconnectionAttempts: 3,
+        timeout: 10000,
+      });
 
-      socket.on("session-ready", (fileMeta) => {
-        if (!fileMeta) return;
+      let sessionReady = false;
+
+      // Set up timeout - if no session-ready within 10 seconds, show error
+      const timeoutId = setTimeout(() => {
+        if (!sessionReady) {
+          console.log("Timeout: Session not ready");
+          setError("Invalid or expired code!");
+          setStatus("error");
+          if (socketRef.current) {
+            socketRef.current.disconnect();
+          }
+        }
+      }, 10000);
+
+      // Set up listeners BEFORE emitting
+      socketRef.current.on("session-expired", () => {
+        sessionReady = true;
+        clearTimeout(timeoutId);
+        console.log("Session expired on server");
+        setError("Invalid or expired code!");
+        setStatus("error");
+        socketRef.current.disconnect();
+      });
+
+      socketRef.current.on("session-not-found", () => {
+        sessionReady = true;
+        clearTimeout(timeoutId);
+        console.log("Session not found on server");
+        setError("Invalid or expired code!");
+        setStatus("error");
+        socketRef.current.disconnect();
+      });
+
+      socketRef.current.on("session-ready", (fileMeta) => {
+        sessionReady = true;
+        clearTimeout(timeoutId);
+        console.log("File metadata:", fileMeta);
         fileMetaRef.current = fileMeta;
-        setSummaryName(fileMeta.fileName);
-        setSummarySize(fileMeta.size);
-        setStatus("connected");
+        setReceivedFileName(fileMeta?.fileName || "unknown");
+        setReceivedFileSize(fileMeta?.size || 0);
+
+        console.log("Both peers joined → generating ECDH");
+        generateAndSendPublicKey();
       });
 
-      socket.on("transfer-cancel-sender", () => {
-        setError("Sender cancelled the transfer.");
-        setStatus("error");
-        if (pcRef.current) pcRef.current.close();
-      });
+      socketRef.current.on("public-key", async (remotePublicKey) => {
+        console.log("Received sender public key");
 
-      socket.on("session-not-found", () => {
-        setError("Invalid or expired code");
-        setStatus("error");
-      });
-
-      socket.on("public-key", async (senderPub) => {
-        const { keyPair, publicJwk } = await generateECDHKeyPair();
-        keyPairRef.current = keyPair;
-
-        socket.emit("public-key", publicJwk);
-
-        const { aesKey, aesKeyRaw } = await deriveAESKey(
-          keyPair.privateKey,
-          senderPub
+        aesKeyRef.current = await deriveAESKey(
+          keyPairRef.current.privateKey,
+          remotePublicKey
         );
 
-        aesKeyRef.current = aesKey;
-        aesKeyRawRef.current = aesKeyRaw;
+        console.log("AES KEY READY!");
 
-        // Try WebTransport if supported
-        if (!!window.WebTransport) {
-          try {
-            const configResp = await getConfig();
-            const { quicUrl } = configResp.data;
-            if (quicUrl) {
-              startQuicReceive({
-                quicUrl,
-                sessionCode: code,
-                aesKeyRaw,
-                onMeta: (msg) => {
-                  setConnectionPath("webtransport");
-                  onMessage({ data: JSON.stringify(msg) });
-                },
-                onChunk: (chunk) => {
-                  setConnectionPath("webtransport");
-                  onMessage({ data: chunk.buffer });
-                },
-                onDone: () => {
-                  onMessage({ data: JSON.stringify({ type: "all-done" }) });
-                },
-                onError: (err) => {
-                  console.warn("WebTransport receiver failed, relying on WebRTC:", err);
-                }
-              });
+        for (let msg of chunkQueue.current) {
+          await processEncryptedChunk(msg);
+        }
+        chunkQueue.current = [];
+      });
+
+      socketRef.current.on("signal", async (data) => {
+        if (data.type === "offer") {
+          console.log("Received WebRTC offer");
+
+          const waitAES = setInterval(() => {
+            if (aesKeyRef.current) {
+              clearInterval(waitAES);
+
+              console.log("Setting up WebRTC…");
+              setupPeerConnection(code, data.sdp);
             }
-          } catch (err) {
-            console.warn("WebTransport receiver init failed:", err);
+          }, 30);
+        }
+
+        if (data.type === "ice") {
+          if (!pcReadyRef.current || !pcRef.current) {
+            console.warn("ICE arrived before pc ready → queued");
+            iceQueue.current.push(data.candidate);
+          } else {
+            pcRef.current.addIceCandidate(data.candidate).catch(console.error);
           }
         }
       });
 
-      socket.on("signal", async (data) => {
-        if (!data) return;
-        if (data.type === "offer") {
-          await setupPC(code, data.sdp);
-        } else if (data.type === "ice") {
-          if (!pcRef.current) iceQueueRef.current.push(data.candidate);
-          else pcRef.current.addIceCandidate(data.candidate).catch(console.error);
-        }
+      socketRef.current.on("error", (err) => {
+        sessionReady = true;
+        clearTimeout(timeoutId);
+        console.log("Socket error:", err);
+        setError(err.message || "Socket error");
+        setStatus("error");
       });
 
-      socket.emit("join-session", { code, role: "receiver" });
+      socketRef.current.on("connect_error", (err) => {
+        sessionReady = true;
+        clearTimeout(timeoutId);
+        console.log("Connection error:", err);
+        setError("Invalid or expired code!");
+        setStatus("error");
+      });
+
+      // NOW emit join-session after all listeners are set up
+      socketRef.current.emit("join-session", { code, role: "receiver" });
+
     } catch (e) {
-      setError("Invalid or expired code");
+      console.error(e);
+      setError("Invalid or expired code!");
       setStatus("error");
     }
   }
 
-  // ---------------------------
-  // SETUP PEER CONNECTION
-  // ---------------------------
-  async function setupPC(sessionCode, offer) {
-    const pc = await setupReceiverPeerConnection({
-      sessionCode,
-      socket: socketRef.current,
-      offer,
+  async function generateAndSendPublicKey() {
+    const { keyPair, publicJwk } = await generateECDHKeyPair();
+    keyPairRef.current = keyPair;
+
+    socketRef.current.emit("public-key", publicJwk);
+    console.log("Receiver public key sent");
+  }
+
+  function setupPeerConnection(sessionCode, offer) {
+    pcRef.current = createPeerConnection(
       onMessage,
-      onConnectionStateChange: () => { },
-      onPathChange: setConnectionPath,
-      iceQueue: iceQueueRef.current,
+      ({ type, candidate }) => {
+        if (type === "ice") {
+          socketRef.current.emit("signal", {
+            code: sessionCode,
+            payload: { type: "ice", candidate },
+          });
+        }
+      }
+    );
+
+    pcReadyRef.current = true;
+    setStatus("connected");
+
+    pcRef.current.setRemoteDescription(
+      new RTCSessionDescription(offer)
+    );
+
+    if (iceQueue.current.length > 0) {
+      console.log("Applying queued ICE candidates…");
+      iceQueue.current.forEach((c) =>
+        pcRef.current.addIceCandidate(c).catch(console.error)
+      );
+      iceQueue.current = [];
+    }
+
+    pcRef.current.createAnswer().then((ans) => {
+      pcRef.current.setLocalDescription(ans);
+      socketRef.current.emit("signal", {
+        code: sessionCode,
+        payload: { type: "answer", sdp: ans },
+      });
     });
 
-    pcRef.current = pc;
     setStatus("receiving");
   }
 
-  // ---------------------------
-  // ON MESSAGE
-  // ---------------------------
   async function onMessage(event) {
     try {
-      let data = event.data;
+      const msg = JSON.parse(event.data);
 
-      // Control messages
-      if (typeof data === "string") {
-        let msg;
-        try {
-          msg = JSON.parse(data);
-        } catch {
-          return;
-        }
+      if (msg.done) {
+        console.log("File transfer completed. Preparing download…");
 
-        if (msg && msg.type === "file-meta") {
-          filesMetaRef.current.push({
-            name: msg.name,
-            size: msg.size,
-            mime: msg.mime || "application/octet-stream",
-          });
+        const blob = new Blob(receivedChunks.current, {
+          type: fileMetaRef.current?.type || "application/octet-stream",
+        });
 
-          if (!summaryName) {
-            setSummaryName(msg.name);
-            setSummarySize(msg.size);
-          }
-          return;
-        }
+        const url = URL.createObjectURL(blob);
 
-        if (msg && msg.type === "all-done") {
-          transferDoneRef.current = true;
-          finalizeDownload();
-          return;
-        }
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileMetaRef.current?.fileName || "downloaded-file";
+        a.click();
 
+        receivedChunks.current = [];
+        setProgress(100);
+        setStatus("completed");
         return;
       }
 
-      // Binary chunk
-      if (data instanceof Blob) data = await data.arrayBuffer();
-      if (!(data instanceof ArrayBuffer)) return;
-
-      if (!aesKeyRawRef.current) return;
-
-      // Lazy init decrypt workers
-      if (!decryptPoolRef.current) {
-        const concurrency = navigator.hardwareConcurrency
-          ? Math.min(4, navigator.hardwareConcurrency)
-          : 2;
-
-        decryptPoolRef.current = new WorkerPool(
-          () => new Worker(new URL("../utils/decryptWorker.js", import.meta.url)),
-          concurrency
-        );
+      if (!aesKeyRef.current) {
+        console.warn("AES key not ready → queueing chunk");
+        chunkQueue.current.push(msg);
+        return;
       }
 
-      // Decrypt chunk
-      const result = await decryptPoolRef.current.runJob(
-        {
-          type: "decrypt",
-          aesKeyRaw: aesKeyRawRef.current,
-          encryptedChunk: data,
-        },
-        [data]
-      );
-
-      const plain = new Uint8Array(result.decryptedChunk);
-      receivedChunksRef.current.push(plain);
-      receivedBytesRef.current += plain.byteLength;
-
-      // Update progress
-      const total = fileMetaRef.current?.size || summarySize;
-      const pct = Math.round((receivedBytesRef.current / total) * 100);
-      setProgress(Math.min(100, pct));
-
-      // Speed estimation
-      const now = Date.now();
-      const dt = (now - lastTimestampRef.current) / 1000;
-
-      if (dt >= 0.5) {
-        const diff = receivedBytesRef.current - lastBytesRef.current;
-        const rawSpeed = diff / dt;
-
-        smoothSpeedRef.current =
-          smoothSpeedRef.current === 0
-            ? rawSpeed
-            : smoothSpeedRef.current * 0.7 + rawSpeed * 0.3;
-
-        const mbps = smoothSpeedRef.current / 1024 / 1024;
-        if (mbps > 0.01) setSpeedText(`${mbps.toFixed(2)} MB/s`);
-
-        const remain = total - receivedBytesRef.current;
-        const eta = remain / smoothSpeedRef.current;
-        if (eta > 3) setEtaText(`${Math.ceil(eta)}s remaining`);
-        else setEtaText("Finalizing…");
-
-        lastBytesRef.current = receivedBytesRef.current;
-        lastTimestampRef.current = now;
-      }
+      await processEncryptedChunk(msg);
     } catch (err) {
-      console.error("Receiver onMessage ERROR:", err);
-      setError("Transfer failed: " + err.message);
+      console.error("Message parse error:", err);
+    }
+  }
+
+  async function processEncryptedChunk({ iv, cipher }) {
+    try {
+      const decrypted = await decryptChunk(aesKeyRef.current, iv, cipher);
+      receivedChunks.current.push(decrypted);
+      chunksReceivedRef.current++;
+
+      const totalBytesReceived = receivedChunks.current.reduce(
+        (sum, chunk) => sum + chunk.byteLength,
+        0
+      );
+      const progressPercent = Math.round(
+        (totalBytesReceived / receivedFileSize) * 100
+      );
+      setProgress(Math.min(100, progressPercent));
+
+      console.log(`Received chunk ${chunksReceivedRef.current} - ${progressPercent}%`);
+    } catch (err) {
+      console.error("Decrypt failed:", err);
+      setError(`Decryption error: ${err.message}`);
       setStatus("error");
     }
   }
 
-  // ---------------------------
-  // FINALIZE DOWNLOAD
-  // ---------------------------
-  async function finalizeDownload() {
-    // Fix: ensure tiny file arrives
-    await new Promise((r) => setTimeout(r, 200));
-
-    const chunks = receivedChunksRef.current;
-    if (!chunks.length) {
-      setError("No data received.");
-      setStatus("error");
-      return;
-    }
-
-    // Merge chunks
-    let total = chunks.reduce((a, c) => a + c.byteLength, 0);
-    const merged = new Uint8Array(total);
-    let offset = 0;
-
-    for (const c of chunks) {
-      merged.set(c, offset);
-      offset += c.byteLength;
-    }
-
-    const meta = filesMetaRef.current[0] || {
-      name: summaryName || "file",
-      mime: "application/octet-stream",
-    };
-
-    const blob = new Blob([merged], { type: meta.mime });
-    const link = URL.createObjectURL(blob);
-
-    const a = document.createElement("a");
-    a.href = link;
-    a.download = meta.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-
-    URL.revokeObjectURL(link);
-
-    setProgress(100);
-    setStatus("completed");
-
-    if (pcRef.current) pcRef.current.close();
-    if (socketRef.current) socketRef.current.disconnect();
-    if (decryptPoolRef.current) decryptPoolRef.current.terminate();
-  }
-
-  // ---------------------------
-  // CANCEL
-  // ---------------------------
   const handleCancel = () => {
+    if (pcRef.current) {
+      pcRef.current.close();
+    }
     if (socketRef.current) {
-      socketRef.current.emit("transfer-cancel-receiver");
       socketRef.current.disconnect();
     }
-    if (pcRef.current) pcRef.current.close();
-    if (decryptPoolRef.current) decryptPoolRef.current.terminate();
-
     setStatus("idle");
     setCode("");
     setProgress(0);
-    setSummaryName("");
-    setSummarySize(0);
-    setSpeedText("");
-    setEtaText("");
-
-    receivedChunksRef.current = [];
-    filesMetaRef.current = [];
-    fileMetaRef.current = null;
-    receivedBytesRef.current = 0;
-
-    iceQueueRef.current = [];
-    transferDoneRef.current = false;
-    smoothSpeedRef.current = 0;
+    setError("");
+    receivedChunks.current = [];
+    chunkQueue.current = [];
+    iceQueue.current = [];
   };
 
-  // ---------------------------
-  // RENDER UI
-  // ---------------------------
   return (
     <div className="app-shell">
+      {/* Header */}
       <nav className="app-nav">
         <div className="app-logo">
           <div className="app-logo-circle">C</div>
           <span className="app-logo-text">CipherDrop</span>
         </div>
-        <button onClick={goBackHome} className="app-back-button">
+        <button
+          onClick={onBack}
+          className="app-back-button"
+        >
           ← Back
         </button>
       </nav>
 
+      {/* Main Content */}
       <main className="receiver-page-main">
         <div className="receiver-page-inner">
-          <button onClick={goBackHome} className="receiver-back-link">
+          {/* Back */}
+          <button
+            onClick={onBack}
+            className="receiver-back-link"
+          >
             ← Back to Home
           </button>
 
+          {/* Card */}
           <div className="receiver-card">
             <div className="receiver-card-header">
-              <div className="receiver-lock-icon-circle">🔒</div>
-              <h1>Receive Files</h1>
-              <p>Enter the 6-digit code to receive encrypted files.</p>
+              <div className="receiver-lock-icon-circle">
+                🔒
+              </div>
+              <h1 className="receiver-heading">Receive Files</h1>
+              <p className="receiver-subtitle">
+                Enter the 6-digit code to retrieve your files
+              </p>
             </div>
 
-            {(status === "idle" || status === "error") && (
-              <>
-                {error && <div className="receiver-error-modern">{error}</div>}
-
-                <input
-                  className="receiver-code-input"
-                  placeholder="Enter code"
-                  maxLength={6}
-                  value={code}
-                  onChange={handleCodeChange}
-                />
-
-                <button
-                  onClick={join}
-                  disabled={code.length !== 6}
-                  className="receiver-primary-btn"
-                >
-                  Retrieve Files
-                </button>
-              </>
+            {/* Error */}
+            {error && (
+              <div className="receiver-error-modern">
+                {error}
+              </div>
             )}
 
-            {(status === "waiting" || status === "receiving") && (
-              <>
-                <p>
-                  <strong>Transfer:</strong> {summaryName}
-                </p>
-                <p>
-                  <strong>Total:</strong> {formatBytes(summarySize)}
-                </p>
+            {/* Code Input (single field, V1 logic) */}
+            <div className="receiver-code-section">
+              <label className="receiver-code-label">Security Code</label>
+              <input
+                type="text"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                placeholder="Enter 6-digit code"
+                disabled={status !== "idle"}
+                className="receiver-code-input"
+              />
+            </div>
 
-                <p className="receiver-connection-path">
-                  Connection:{" "}
-                  <strong>{connectionPathLabel(connectionPath)}</strong>
-                </p>
+            {/* Info Text */}
+            <div className="receiver-info-banner">
+              <p>
+                You'll receive a 6-digit security code from the sender. Enter it here to start the transfer.
+              </p>
+            </div>
 
-                {status === "receiving" && (
-                  <>
-                    <div className="receiver-progress-track-modern">
-                      <div
-                        className="receiver-progress-fill-modern"
-                        style={{ width: `${progress}%` }}
-                      ></div>
-                    </div>
-                    <p>{progress}% received</p>
-                    <p>
-                      {speedText} {etaText && " • " + etaText}
-                    </p>
-                  </>
-                )}
-              </>
+            {/* Join Button */}
+            <button
+              onClick={join}
+              disabled={!code.trim() || status !== "idle"}
+              className={
+                "receiver-primary-btn " +
+                (!code.trim() || status !== "idle"
+                  ? "receiver-primary-btn-disabled"
+                  : "")
+              }
+            >
+              {status === "waiting" ? "Joining..." : "Retrieve Files"}
+            </button>
+
+            {/* Progress & file info when receiving */}
+            {status === "receiving" && (
+              <div className="receiver-progress-section">
+                <div className="receiver-file-summary">
+                  <p className="receiver-file-name">
+                    <strong>File:</strong> {receivedFileName}
+                  </p>
+                  <p className="receiver-file-size">
+                    <strong>Size:</strong>{" "}
+                    {(receivedFileSize / 1024 / 1024).toFixed(2)} MB
+                  </p>
+                </div>
+
+                <div className="receiver-progress-track-modern">
+                  <div
+                    className="receiver-progress-fill-modern"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+                <p className="receiver-progress-text-modern">
+                  {progress}% received
+                </p>
+              </div>
             )}
 
+            {/* Success */}
+            {status === "completed" && (
+              <div className="receiver-success-modern">
+                ✅ File received and decrypted successfully! Download started.
+              </div>
+            )}
+
+            {/* Cancel */}
             {status !== "idle" && (
               <button
-                className="receiver-secondary-btn-modern"
                 onClick={handleCancel}
+                className="receiver-secondary-btn-modern"
               >
                 {status === "completed" ? "Start Over" : "Cancel"}
               </button>
             )}
+
+            {/* Status footer */}
+            <div className="receiver-status-footer">
+              <p>
+                <strong>Status:</strong> {status}
+              </p>
+              {code && (
+                <p>
+                  <strong>Session Code:</strong> {code}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </main>
-
-      <footer>
-        <p className="app-footer-text">
-          CipherDrop uses WebRTC + AES-GCM for secure peer-to-peer transfer.
-        </p>
-      </footer>
     </div>
   );
 }

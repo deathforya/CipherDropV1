@@ -16,10 +16,7 @@
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
-    "express-rate-limit": "^8.2.1",
-    "socket.io": "^4.8.1",
-    "@fails-components/webtransport": "^1.4.4",
-    "@fails-components/webtransport-transport-http3-quiche": "^1.4.4"
+    "socket.io": "^4.8.1"
   },
   "devDependencies": {
     "nodemon": "^3.1.11"

@@ -1,115 +1,88 @@
-// client/src/utils/crypto.js
-
-// ===== ECDH KEYPAIR / DERIVATION =====
-
-/**
- * Generates an ECDH P-256 key pair.
- */
 export async function generateECDHKeyPair() {
-  const keyPair = await window.crypto.subtle.generateKey(
+  const keyPair = await crypto.subtle.generateKey(
     { name: "ECDH", namedCurve: "P-256" },
-    true, // extractable so we can derive+export AES key
+    true,
     ["deriveKey", "deriveBits"]
   );
 
-  const publicJwk = await window.crypto.subtle.exportKey(
-    "jwk",
-    keyPair.publicKey
-  );
-
+  const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
   return { keyPair, publicJwk };
 }
 
-/**
- * Imports an ECDH public key from JWK format.
- */
 export async function importPublicKey(jwk) {
-  return window.crypto.subtle.importKey(
+  return crypto.subtle.importKey(
     "jwk",
     jwk,
     { name: "ECDH", namedCurve: "P-256" },
-    false,
+    true,
     []
   );
 }
 
-/**
- * Derives the shared AES-GCM key using ECDH and returns both:
- *  - aesKey: CryptoKey for main thread
- *  - aesKeyRaw: ArrayBuffer for Web Workers
- */
 export async function deriveAESKey(privateKey, remotePubKeyJwk) {
   const remoteKey = await importPublicKey(remotePubKeyJwk);
 
-  const aesKey = await window.crypto.subtle.deriveKey(
+  return crypto.subtle.deriveKey(
     { name: "ECDH", public: remoteKey },
     privateKey,
     { name: "AES-GCM", length: 256 },
-    true, // extractable so we can export raw bytes for workers
+    false,
     ["encrypt", "decrypt"]
   );
-
-  const aesKeyRaw = await window.crypto.subtle.exportKey("raw", aesKey);
-
-  return { aesKey, aesKeyRaw };
 }
 
-// ===== OPTIONAL CHUNK HELPERS (fallback / reuse) =====
-//
-// ONE encrypted packet = [12-byte IV | ciphertext+tag]
+function uint8ArrayToBase64(arr) {
+  let binary = "";
+  for (let i = 0; i < arr.length; i++) {
+    binary += String.fromCharCode(arr[i]);
+  }
+  return btoa(binary);
+}
 
-const PLAIN_CHUNK_SIZE = 128 * 1024; // 128 KB per encryption
-const IV_LENGTH = 12;
+function base64ToUint8Array(str) {
+  const binary = atob(str);
+  const arr = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    arr[i] = binary.charCodeAt(i);
+  }
+  return arr;
+}
 
-/**
- * Encrypts a buffer into one or more AES-GCM packets.
- * (Kept for fallback/debug – V3 uses encryptWorker instead.)
- */
+const CHUNK_SIZE = 64 * 1024;
+
 export async function encryptChunk(aesKey, fileBuffer) {
-  const packets = [];
-  const total = fileBuffer.byteLength;
-
-  for (let offset = 0; offset < total; offset += PLAIN_CHUNK_SIZE) {
-    const end = Math.min(offset + PLAIN_CHUNK_SIZE, total);
-    const slice = fileBuffer.slice(offset, end);
-
-    const iv = window.crypto.getRandomValues(new Uint8Array(IV_LENGTH));
-
-    const encrypted = await window.crypto.subtle.encrypt(
+  const chunks = [];
+  
+  for (let i = 0; i < fileBuffer.byteLength; i += CHUNK_SIZE) {
+    const end = Math.min(i + CHUNK_SIZE, fileBuffer.byteLength);
+    const chunk = fileBuffer.slice(i, end);
+    
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    
+    const encrypted = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
       aesKey,
-      slice
+      chunk
     );
-
-    const cipherBytes = new Uint8Array(encrypted);
-    const packet = new Uint8Array(IV_LENGTH + cipherBytes.byteLength);
-    packet.set(iv, 0);
-    packet.set(cipherBytes, IV_LENGTH);
-
-    packets.push(packet.buffer);
+    
+    chunks.push({
+      iv: uint8ArrayToBase64(iv),
+      cipher: uint8ArrayToBase64(new Uint8Array(encrypted)),
+    });
   }
-
-  return packets;
+  
+  return chunks;
 }
 
-/**
- * Decrypts ONE AES-GCM packet of format [IV | ciphertext+tag].
- * (Kept for fallback/debug – V3 uses decryptWorker instead.)
- */
-export async function decryptPacket(aesKey, packetBuffer) {
-  const bytes = new Uint8Array(packetBuffer);
-  if (bytes.byteLength <= IV_LENGTH) {
-    throw new Error("Packet too small to contain IV + ciphertext");
-  }
-
-  const iv = bytes.slice(0, IV_LENGTH);
-  const cipher = bytes.slice(IV_LENGTH);
-
-  const plain = await window.crypto.subtle.decrypt(
+export async function decryptChunk(aesKey, ivBase64, cipherBase64) {
+  const iv = base64ToUint8Array(ivBase64);
+  const cipherArray = base64ToUint8Array(cipherBase64);
+  
+  const plain = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv },
     aesKey,
-    cipher
+    cipherArray
   );
-
-  return plain;
+  
+  return new Uint8Array(plain);
 }
