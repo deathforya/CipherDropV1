@@ -46,6 +46,8 @@ export function createPeerConnection(onData, onState, iceServers = []) {
     channel.onopen = () => {
       onState?.({ type: "channelOpen", channel });
     };
+    channel.onclose = () => onState?.({ type: "channelClosed" });
+    channel.onerror = () => onState?.({ type: "channelError" });
   };
 
   pc.onconnectionstatechange = () => {

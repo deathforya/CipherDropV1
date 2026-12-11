@@ -61,8 +61,10 @@ export async function deriveSafetyCode(localPubJwk, remotePubJwk) {
   return `${hex.slice(0, 4)}-${hex.slice(4, 8)}`;
 }
 
-export const CHUNK_SIZE = 64 * 1024; // 64 KB plaintext chunks (optimal for WebRTC SCTP)
+export const CHUNK_SIZE = 64 * 1024; // Legacy JSON chunks
 const IV_BYTES = 12;
+const GCM_TAG_BYTES = 16;
+export const ENCRYPTED_FRAME_OVERHEAD = IV_BYTES + GCM_TAG_BYTES;
 
 /**
  * Encrypts a single Uint8Array/ArrayBuffer chunk into a compact binary frame:

@@ -321,7 +321,7 @@ button:disabled { cursor: default; opacity: .52; }
 .sender-file-size, .receiver-file-size { margin: 3px 0 0; color: var(--muted); font-size: .84rem; white-space: nowrap; }
 .receiver-file-summary { justify-content: space-between; margin-bottom: 13px; }
 
-.sender-primary-btn, .receiver-primary-btn { width: 100%; margin-top: 14px; }
+.sender-primary-btn, .receiver-primary-btn { width: 100%; margin-top: 14px; text-decoration: none; }
 .sender-secondary-btn, .receiver-secondary-btn-modern {
   margin: 14px auto 0;
   display: block;

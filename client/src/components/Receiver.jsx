@@ -27,6 +27,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
   const [error, setError] = useState("");
   const [receivedFileName, setReceivedFileName] = useState("");
   const [receivedFileSize, setReceivedFileSize] = useState(0);
+  const [downloadUrl, setDownloadUrl] = useState("");
   const [safetyCode, setSafetyCode] = useState("");
   const [connectionMode, setConnectionMode] = useState("");
   const [speedText, setSpeedText] = useState("");
@@ -120,6 +121,11 @@ export default function Receiver({ onBack, initialCode = "" }) {
     };
   }, [cleanupConnections]);
 
+  useEffect(() => {
+    if (downloadUrl) return () => URL.revokeObjectURL(downloadUrl);
+    return undefined;
+  }, [downloadUrl]);
+
   const updateProgressUi = useCallback((bytesReceived, totalBytes) => {
     const now = Date.now();
     if (now - lastUiUpdateRef.current < 150 && bytesReceived < totalBytes) {
@@ -185,6 +191,12 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
   const finalizeDownload = useCallback(() => {
     const meta = fileMetaRef.current || {};
+    if (receivedBytesRef.current !== meta.size) {
+      setError("The file arrived incomplete. Ask the sender to retry.");
+      updateStatus("error");
+      cleanupConnections(false);
+      return;
+    }
     const blob = new Blob(receivedChunksRef.current, {
       type: meta.type || "application/octet-stream",
     });
@@ -192,15 +204,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     // Free chunk references immediately to keep browser RAM low
     receivedChunksRef.current = [];
 
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = meta.fileName || "downloaded-file";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    setDownloadUrl(URL.createObjectURL(blob));
 
     // Send ACK so sender knows file arrived intact before closing channel/socket
     try {
@@ -216,7 +220,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     updateStatus("completed");
     finalizeTimerRef.current = setTimeout(() => {
       cleanupConnections(true);
-    }, 300);
+    }, 1500);
   }, [cleanupConnections, updateStatus]);
 
   const dispatchDecryptTask = useCallback(
@@ -373,12 +377,10 @@ export default function Receiver({ onBack, initialCode = "" }) {
               if (socketRef.current === socket) setConnectionMode(label || "Connected");
             });
             updateStatus("receiving");
-          } else if (
-            type === "state" &&
-            state === "failed" &&
-            connectedOnceRef.current &&
-            statusRef.current !== "completed"
-          ) {
+          } else if (statusRef.current === "receiving" && (
+            type === "channelClosed" || type === "channelError" ||
+            (type === "state" && state === "failed")
+          )) {
             setError("The direct connection was lost during transfer.");
             updateStatus("error");
             cleanupConnections(false);
@@ -428,6 +430,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
       updateStatus("checking");
       setError("");
       setProgress(0);
+      setDownloadUrl("");
       setSafetyCode("");
       setConnectionMode("");
       setSpeedText("");
@@ -456,6 +459,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
       const socket = io(API_URL, {
         transports: ["websocket", "polling"],
+        tryAllTransports: true,
         reconnection: true,
         reconnectionDelay: 1000,
         reconnectionDelayMax: 5000,
@@ -467,7 +471,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
       let sessionReady = false;
       const readyTimeoutId = setTimeout(() => {
         if (!sessionReady && statusRef.current === "waiting") {
-          setError("Could not connect to sender. Please check the code and retry.");
+          setError("The sender did not respond. Bring their browser to the foreground and try again.");
           updateStatus("error");
           cleanupConnections(false);
         }
@@ -611,6 +615,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     setCode("");
     sessionCodeRef.current = "";
     setProgress(0);
+    setDownloadUrl("");
     setError("");
     setReceivedFileName("");
     setReceivedFileSize(0);
@@ -699,8 +704,13 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
           {status === "completed" && (
             <div className="receiver-success-modern" role="status">
-              {receivedFileName} received. Download started.
+              {receivedFileName} is ready.
             </div>
+          )}
+          {status === "completed" && downloadUrl && (
+            <a className="receiver-primary-btn" href={downloadUrl} download={receivedFileName || "downloaded-file"}>
+              Download file
+            </a>
           )}
 
           {!canEnterCode && (

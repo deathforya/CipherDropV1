@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import io from "socket.io-client";
 import { API_URL, createSession } from "../api/api";
 import {
-  CHUNK_SIZE,
+  ENCRYPTED_FRAME_OVERHEAD,
   generateECDHKeyPair,
   deriveAESKey,
   deriveSafetyCode,
@@ -23,6 +23,7 @@ import Brand from "./Brand";
 
 const MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB
 const DEFAULT_SESSION_DURATION = 3 * 60; // 3 minutes in seconds
+const MAX_DATA_CHANNEL_FRAME = 16 * 1024;
 
 export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   const [file, setFile] = useState(null);
@@ -46,7 +47,6 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   const iceQueueRef = useRef([]);
   const remoteDescSetRef = useRef(false);
   const webrtcStartedRef = useRef(false);
-  const doneSentRef = useRef(false);
   const cancelledRef = useRef(false);
   const sessionCodeRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -108,7 +108,6 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     iceQueueRef.current = [];
     remoteDescSetRef.current = false;
     webrtcStartedRef.current = false;
-    doneSentRef.current = false;
     attemptRef.current = 0;
     connectedOnceRef.current = false;
   }, []);
@@ -151,9 +150,14 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     return () => clearInterval(interval);
   }, [code, status, sessionCreatedAt, cleanupConnections, updateStatus]);
 
-  async function sendFile(channel, targetFile) {
+  async function sendFile(channel, targetFile, maxMessageSize) {
     const totalBytes = targetFile.size;
-    const totalChunks = Math.ceil(totalBytes / CHUNK_SIZE);
+    const frameSize = maxMessageSize > 0
+      ? Math.min(MAX_DATA_CHANNEL_FRAME, maxMessageSize)
+      : MAX_DATA_CHANNEL_FRAME;
+    const chunkSize = frameSize - ENCRYPTED_FRAME_OVERHEAD;
+    if (chunkSize < 1) throw new Error("This browser's data channel cannot send encrypted chunks.");
+    const totalChunks = Math.ceil(totalBytes / chunkSize);
     const pool =
       workerPoolRef.current || (await createCryptoWorkerPool(aesKeyRef.current));
     workerPoolRef.current = pool;
@@ -164,8 +168,8 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     let lastUiUpdate = 0;
 
     const encryptSliceAt = async (chunkIdx) => {
-      const offset = chunkIdx * CHUNK_SIZE;
-      const slice = targetFile.slice(offset, Math.min(offset + CHUNK_SIZE, totalBytes));
+      const offset = chunkIdx * chunkSize;
+      const slice = targetFile.slice(offset, Math.min(offset + chunkSize, totalBytes));
       const buffer = await slice.arrayBuffer();
       const frame = await pool.encrypt(buffer);
       return { size: slice.size, frame };
@@ -229,17 +233,16 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         totalChunks,
       })
     );
-    doneSentRef.current = true;
     setProgress(100);
     setTransferStats((prev) => ({ ...prev, eta: "" }));
 
-    // Fallback completion if receiver closes channel cleanly before ack arrives
     ackTimeoutRef.current = setTimeout(() => {
       if (statusRef.current === "transferring") {
-        updateStatus("completed");
+        setError("The receiver did not confirm the full file. Keep both transfer pages open and try again.");
+        updateStatus("error");
         cleanupConnections(true);
       }
-    }, 5000);
+    }, 30000);
   }
 
   function failConnection(sessionCode) {
@@ -352,10 +355,11 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         });
 
         updateStatus("transferring");
-        sendFile(channel, targetFile).catch((err) => {
+        sendFile(channel, targetFile, pc.sctp?.maxMessageSize).catch((err) => {
           if (!cancelledRef.current && statusRef.current !== "completed") {
             setError(err.message || "Transfer failed");
             updateStatus("error");
+            cleanupConnections(true);
           }
         });
       };
@@ -379,19 +383,16 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         if (!cancelledRef.current && statusRef.current !== "completed" && connectedOnceRef.current) {
           setError("DataChannel error during transfer.");
           updateStatus("error");
+          cleanupConnections(true);
         }
       };
 
       channel.onclose = () => {
         if (attempt !== attemptRef.current) return;
         if (statusRef.current === "transferring" && !cancelledRef.current) {
-          if (doneSentRef.current) {
-            updateStatus("completed");
-            cleanupConnections(true);
-          } else {
-            setError("Connection closed before transfer completed.");
-            updateStatus("error");
-          }
+          setError("The connection closed before the receiver confirmed the file.");
+          updateStatus("error");
+          cleanupConnections(true);
         }
       };
 
@@ -463,6 +464,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
       const socket = io(API_URL, {
         transports: ["websocket", "polling"],
+        tryAllTransports: true,
         reconnection: true,
         reconnectionAttempts: 5,
         timeout: 25000,
@@ -543,11 +545,6 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
       socket.on("peer-disconnected", () => {
         if (statusRef.current !== "completed" && statusRef.current !== "idle") {
-          if (doneSentRef.current) {
-            updateStatus("completed");
-            cleanupConnections(true);
-            return;
-          }
           setError("Receiver disconnected before transfer completed.");
           updateStatus("error");
           cleanupConnections(true);
