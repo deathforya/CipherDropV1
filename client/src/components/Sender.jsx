@@ -9,13 +9,17 @@ import {
 } from "../utils/crypto";
 import { createCryptoWorkerPool } from "../utils/cryptoWorkerPool";
 import {
-  resolveIceConfig,
-  resolveRelayIceConfig,
+  CONNECTION_ATTEMPTS,
+  DIRECT_CONNECTION_ERROR,
+  METERED_RELAY_ATTEMPT,
+  METERED_RELAY_TIMEOUT_MS,
+  getMeteredIceServers,
   createPeerConnection,
   sendWithBackpressure,
   detectConnectionMode,
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed, formatDuration } from "../utils/format";
+import Brand from "./Brand";
 
 const MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB
 const DEFAULT_SESSION_DURATION = 3 * 60; // 3 minutes in seconds
@@ -39,8 +43,6 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   const dataChannelRef = useRef(null);
   const aesKeyRef = useRef(null);
   const workerPoolRef = useRef(null);
-  const keyPairRef = useRef(null);
-  const localPubJwkRef = useRef(null);
   const iceQueueRef = useRef([]);
   const remoteDescSetRef = useRef(false);
   const webrtcStartedRef = useRef(false);
@@ -51,10 +53,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   const sessionDurationRef = useRef(DEFAULT_SESSION_DURATION);
   const ackTimeoutRef = useRef(null);
   const fallbackTimerRef = useRef(null);
-  const iceConfigRef = useRef(null);
   const attemptRef = useRef(0);
-  const currentModeRef = useRef("direct");
-  const directRetryUsedRef = useRef(false);
   const connectedOnceRef = useRef(false);
 
   const updateStatus = useCallback((nextStatus) => {
@@ -106,16 +105,11 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       workerPoolRef.current = null;
     }
     aesKeyRef.current = null;
-    keyPairRef.current = null;
-    localPubJwkRef.current = null;
     iceQueueRef.current = [];
     remoteDescSetRef.current = false;
     webrtcStartedRef.current = false;
     doneSentRef.current = false;
-    iceConfigRef.current = null;
     attemptRef.current = 0;
-    currentModeRef.current = "direct";
-    directRetryUsedRef.current = false;
     connectedOnceRef.current = false;
   }, []);
 
@@ -248,58 +242,38 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     }, 5000);
   }
 
-  async function escalateConnection(sessionCode, targetFile) {
-    if (cancelledRef.current || connectedOnceRef.current) return;
-
-    if (!directRetryUsedRef.current) {
-      directRetryUsedRef.current = true;
-      await startWebRtcAttempt(sessionCode, targetFile, {
-        mode: "direct",
-      });
-      return;
-    }
-
-    if (currentModeRef.current !== "relay") {
-      await startWebRtcAttempt(sessionCode, targetFile, {
-        mode: "relay",
-      });
-      return;
-    }
-
-    setError(
-      "Could not connect to the receiver. Check both devices’ network connections and try again."
-    );
+  function failConnection(sessionCode) {
+    socketRef.current?.emit("signal", {
+      code: sessionCode,
+      payload: { type: "connection-failed" },
+    });
+    setError(DIRECT_CONNECTION_ERROR);
     updateStatus("error");
     cleanupConnections(true);
   }
 
-  async function startWebRtcAttempt(sessionCode, targetFile, { mode }) {
+  async function startWebRtcAttempt(sessionCode, targetFile) {
     if (cancelledRef.current || connectedOnceRef.current) return;
 
-    if (fallbackTimerRef.current) {
-      clearTimeout(fallbackTimerRef.current);
-      fallbackTimerRef.current = null;
+    clearTimeout(fallbackTimerRef.current);
+    fallbackTimerRef.current = null;
+    const attempt = ++attemptRef.current;
+    if (attempt > METERED_RELAY_ATTEMPT) {
+      failConnection(sessionCode);
+      return;
     }
 
-    const attempt = ++attemptRef.current;
-    currentModeRef.current = mode;
-
+    const socket = socketRef.current;
+    const config = CONNECTION_ATTEMPTS[attempt - 1];
+    if (attempt > 1) setConnectionMode(config ? "Trying STUN" : "Trying Metered relay");
     try {
-      if (!iceConfigRef.current) {
-        iceConfigRef.current = await resolveIceConfig();
-      }
-      const iceConfig = mode === "relay"
-        ? await resolveRelayIceConfig(socketRef.current, sessionCode, iceConfigRef.current)
-        : iceConfigRef.current;
-      if (cancelledRef.current || connectedOnceRef.current || attempt !== attemptRef.current) return;
-      if (mode === "relay" && !iceConfig.hasTurn) {
-        setError("The direct connection failed and a relay is unavailable. Try another network.");
-        updateStatus("error");
-        cleanupConnections(true);
+      const iceServers = config?.iceServers ?? await getMeteredIceServers(socket, sessionCode);
+      if (attempt !== attemptRef.current || socketRef.current !== socket) return;
+      if (!config && !iceServers.length) {
+        failConnection(sessionCode);
         return;
       }
 
-      const { stunOnlyServers, allIceServers } = iceConfig;
       let offerSent = false;
       const pendingLocalCandidates = [];
       const sendCandidate = (candidate) => {
@@ -328,7 +302,6 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       remoteDescSetRef.current = false;
       iceQueueRef.current = [];
 
-      const iceServers = mode === "relay" ? allIceServers : stunOnlyServers;
       const pc = createPeerConnection(
         () => {},
         ({ type, candidate, state }) => {
@@ -336,11 +309,10 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
           if (type === "ice") {
             if (offerSent) sendCandidate(candidate);
             else pendingLocalCandidates.push(candidate);
-          } else if (type === "state" || type === "iceState") {
+          } else if (type === "state") {
             if (state === "failed" && !connectedOnceRef.current) {
-              escalateConnection(sessionCode, targetFile);
+              startWebRtcAttempt(sessionCode, targetFile);
             } else if (
-              type === "state" &&
               state === "failed" &&
               connectedOnceRef.current &&
               statusRef.current !== "completed"
@@ -374,8 +346,8 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         }
 
         detectConnectionMode(pc).then((label) => {
-          if (label && !cancelledRef.current) {
-            setConnectionMode(label);
+          if (socketRef.current === socket) {
+            setConnectionMode(label || "Connected");
           }
         });
 
@@ -423,40 +395,37 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         }
       };
 
-      // Relay negotiation also needs time for the receiver to fetch its credentials.
-      fallbackTimerRef.current = setTimeout(() => {
-        if (!connectedOnceRef.current && attempt === attemptRef.current && !cancelledRef.current) {
-          escalateConnection(sessionCode, targetFile);
-        }
-      }, mode === "relay" ? 25000 : 7000);
-
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      if (attempt !== attemptRef.current || cancelledRef.current) return;
+      if (attempt !== attemptRef.current || socketRef.current !== socket) return;
 
-      socketRef.current?.emit("signal", {
+      socket?.emit("signal", {
         code: sessionCode,
         payload: {
           type: "offer",
           sdp: pc.localDescription,
-          mode,
           attempt,
         },
       });
       offerSent = true;
       pendingLocalCandidates.forEach(sendCandidate);
+      fallbackTimerRef.current = setTimeout(() => {
+        if (attempt === attemptRef.current && socketRef.current === socket) {
+          startWebRtcAttempt(sessionCode, targetFile);
+        }
+      }, config?.timeoutMs ?? METERED_RELAY_TIMEOUT_MS);
     } catch (err) {
+      if (attempt !== attemptRef.current || socketRef.current !== socket) return;
       setError(err.message || "Failed to initialize peer connection");
       updateStatus("error");
+      cleanupConnections(true);
     }
   }
 
   async function setupWebRTC(sessionCode, targetFile) {
     if (webrtcStartedRef.current) return;
     webrtcStartedRef.current = true;
-    await startWebRtcAttempt(sessionCode, targetFile, {
-      mode: "direct",
-    });
+    await startWebRtcAttempt(sessionCode, targetFile);
   }
 
   async function startSession() {
@@ -499,44 +468,48 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         timeout: 25000,
       });
       socketRef.current = socket;
+      let localKeys;
+      let keyExchangeStarted = false;
 
       socket.on("session-ready", async () => {
-        if (keyPairRef.current) return; // Guard against duplicate emits
+        if (localKeys) return;
         try {
-          const { keyPair, publicJwk } = await generateECDHKeyPair();
-          keyPairRef.current = keyPair;
-          localPubJwkRef.current = publicJwk;
-          socket.emit("public-key", { code: sessionCode, publicKey: publicJwk });
+          localKeys = generateECDHKeyPair();
+          const { publicJwk } = await localKeys;
+          if (socketRef.current === socket) {
+            socket.emit("public-key", { code: sessionCode, publicKey: publicJwk });
+          }
         } catch (err) {
+          if (socketRef.current !== socket) return;
           setError("Web Crypto key generation failed: " + err.message);
           updateStatus("error");
+          cleanupConnections(true);
         }
       });
 
       socket.on("public-key", async (remotePublicKey) => {
-        if (!keyPairRef.current || aesKeyRef.current) return;
+        if (!localKeys || keyExchangeStarted) return;
+        keyExchangeStarted = true;
         try {
-          aesKeyRef.current = await deriveAESKey(
-            keyPairRef.current.privateKey,
-            remotePublicKey
-          );
-          const pool = await createCryptoWorkerPool(aesKeyRef.current);
-          if (cancelledRef.current) {
+          const { keyPair, publicJwk } = await localKeys;
+          const aesKey = await deriveAESKey(keyPair.privateKey, remotePublicKey);
+          const derivedCode = await deriveSafetyCode(publicJwk, remotePublicKey);
+          if (socketRef.current !== socket) return;
+          const pool = await createCryptoWorkerPool(aesKey);
+          if (socketRef.current !== socket) {
             pool.terminate();
             return;
           }
+          aesKeyRef.current = aesKey;
           workerPoolRef.current = pool;
-          const derivedCode = await deriveSafetyCode(
-            localPubJwkRef.current,
-            remotePublicKey
-          );
-          if (cancelledRef.current) return;
           setSafetyCode(derivedCode);
           updateStatus("connected");
           await setupWebRTC(sessionCode, file);
         } catch (err) {
+          if (socketRef.current !== socket) return;
           setError("Key exchange failed: " + err.message);
           updateStatus("error");
+          cleanupConnections(true);
         }
       });
 
@@ -545,16 +518,16 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         if (data.attempt && data.attempt !== attemptRef.current) return;
 
         if (data.type === "answer") {
-          if (!pcRef.current) return;
+          const pc = pcRef.current;
+          if (!pc) return;
           try {
-            await pcRef.current.setRemoteDescription(
-              new RTCSessionDescription(data.sdp)
-            );
+            await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+            if (pc !== pcRef.current) return;
             remoteDescSetRef.current = true;
 
-            while (iceQueueRef.current.length > 0) {
+            while (pc === pcRef.current && iceQueueRef.current.length > 0) {
               const candidate = iceQueueRef.current.shift();
-              await pcRef.current.addIceCandidate(candidate).catch(console.error);
+              await pc.addIceCandidate(candidate).catch(console.error);
             }
           } catch (err) {
             console.error("Failed setting remote description:", err);
@@ -692,10 +665,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   return (
     <div className="app-shell">
       <nav className="app-nav">
-        <div className="app-logo">
-          <div className="app-logo-circle">C</div>
-          <span className="app-logo-text">CipherDrop</span>
-        </div>
+        <Brand />
         <button
           onClick={() => {
             cleanupConnections(true);
@@ -709,47 +679,38 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
       <main className="sender-page-main">
         <div className="sender-page-inner">
-          <h1 className="sender-heading">Send Files Securely</h1>
-          <p className="sender-subtitle">
-            Direct peer-to-peer transfer with end-to-end AES-256-GCM encryption.
-          </p>
+          <h1 className="sender-heading">Send a file</h1>
+          {status === "idle" && <p className="sender-subtitle">Choose a file, then share its transfer code.</p>}
+          {status === "idle" && (
+            <div
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={
+                "sender-upload-box " +
+                (isDragging ? "sender-upload-box-hover" : "")
+              }
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                onChange={handleFileSelect}
+                className="sender-upload-input"
+                aria-label="Choose a file to send"
+              />
 
-          <div
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            className={
-              "sender-upload-box " +
-              (isDragging ? "sender-upload-box-hover " : "") +
-              (status !== "idle" ? "sender-upload-box-disabled" : "")
-            }
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              onChange={handleFileSelect}
-              disabled={status !== "idle"}
-              className="sender-upload-input"
-              aria-label="Choose a file to send"
-            />
-
-            <div className="sender-upload-content">
-              <div className="sender-upload-icon-circle">↑</div>
-              <h2 className="sender-upload-title">Drag &amp; drop your file</h2>
-              <p className="sender-upload-text">
-                or click to browse from your device
-              </p>
-              <p className="sender-upload-meta">
-                Up to 1 GB per transfer • Encrypted in your browser
-              </p>
+              <div className="sender-upload-content">
+                <div className="sender-upload-icon-circle" aria-hidden="true">↑</div>
+                <h2 className="sender-upload-title">Drop a file or browse</h2>
+                <p className="sender-upload-meta">Up to 1 GB</p>
+              </div>
             </div>
-          </div>
+          )}
 
-          {error && <div className="sender-error-modern">{error}</div>}
+          {error && <div className="sender-error-modern" role="alert">{error}</div>}
 
           {file && (
             <div className="sender-file-section">
-              <h3 className="sender-file-title">Selected File</h3>
               <div className="sender-file-card">
                 <div className="sender-file-icon">
                   {(file.name.split(".").pop() || "FILE")
@@ -764,16 +725,16 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
               {status === "idle" && (
                 <button onClick={startSession} className="sender-primary-btn">
-                  Create Secure Code
+                  Create transfer code
                 </button>
               )}
             </div>
           )}
 
-          {code && status !== "idle" && status !== "completed" && (
+          {code && (status === "waiting" || status === "connected") && (
             <div className="sender-code-box-modern">
               <p className="sender-code-label-modern">
-                Share this code or link with the receiver:
+                Transfer code
               </p>
               <p className="sender-code-modern">{code}</p>
 
@@ -783,14 +744,14 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
                   onClick={() => handleCopy(code, "code")}
                   className="sender-copy-btn"
                 >
-                  {copiedType === "code" ? "✓ Code Copied" : "Copy Code"}
+                  {copiedType === "code" ? "Code copied" : "Copy code"}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleCopy(shareUrl, "link")}
                   className="sender-copy-btn"
                 >
-                  {copiedType === "link" ? "✓ Link Copied" : "Copy Invite Link"}
+                  {copiedType === "link" ? "Link copied" : "Copy invite link"}
                 </button>
               </div>
             </div>
@@ -798,10 +759,10 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
           {safetyCode && (
             <div className="safety-code-badge">
-              <span>Key Verification:</span>{" "}
+              <span>Safety code</span>
               <strong>{safetyCode}</strong>
               {connectionMode && (
-                <span> • {connectionMode}</span>
+                <span>· {connectionMode}</span>
               )}
             </div>
           )}
@@ -821,26 +782,26 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
             )}
 
           {status === "creating" && (
-            <div className="sender-status-pill">
-              Waking server &amp; creating session...
+            <div className="sender-status-pill" role="status">
+              Creating transfer code…
             </div>
           )}
 
           {status === "waiting" && (
-            <div className="sender-status-pill">
-              Waiting for receiver to enter the code...
+            <div className="sender-status-pill" role="status">
+              Waiting for the receiver…
             </div>
           )}
 
           {status === "connected" && (
-            <div className="sender-status-pill">
-              Receiver joined — establishing encrypted peer connection...
+            <div className="sender-status-pill" role="status">
+              Connecting to the receiver…
             </div>
           )}
 
           {status === "transferring" && (
             <div className="sender-progress-modern">
-              <div className="sender-progress-track">
+              <div className="sender-progress-track" role="progressbar" aria-label="File sent" aria-valuenow={progress}>
                 <div
                   className="sender-progress-fill-modern"
                   style={{ width: `${progress}%` }}
@@ -855,23 +816,23 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
           )}
 
           {status === "completed" && (
-            <div className="sender-success-modern">
-              ✅ File sent and verified by receiver!
+            <div className="sender-success-modern" role="status">
+              File sent and verified.
             </div>
           )}
 
           {(status === "error" || status === "expired") && file && (
             <button
               onClick={handleRetrySameFile}
-              className="sender-primary-btn sender-retry-btn"
+              className="sender-primary-btn"
             >
-              Try Again With Same File
+              Try again
             </button>
           )}
 
           {status !== "idle" && (
             <button onClick={handleCancel} className="sender-secondary-btn">
-              {status === "completed" ? "Send Another File" : "Cancel"}
+              {status === "completed" ? "Send another file" : "Cancel"}
             </button>
           )}
         </div>

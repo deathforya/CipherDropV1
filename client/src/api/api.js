@@ -58,8 +58,5 @@ export const checkSession = (code) =>
     body: JSON.stringify({ code }),
   });
 
-// Fetch STUN and any legacy static TURN configuration.
-export const getIceServers = () => request("/api/ice-servers");
-
 // Wake up free-tier backend if sleeping
 export const wakeServer = () => request("/api/health");

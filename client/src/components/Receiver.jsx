@@ -10,12 +10,15 @@ import {
 } from "../utils/crypto";
 import { createCryptoWorkerPool } from "../utils/cryptoWorkerPool";
 import {
-  resolveIceConfig,
-  resolveRelayIceConfig,
+  CONNECTION_ATTEMPTS,
+  DIRECT_CONNECTION_ERROR,
+  METERED_RELAY_ATTEMPT,
+  getMeteredIceServers,
   createPeerConnection,
   detectConnectionMode,
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed } from "../utils/format";
+import Brand from "./Brand";
 
 export default function Receiver({ onBack, initialCode = "" }) {
   const [code, setCode] = useState(initialCode);
@@ -32,8 +35,6 @@ export default function Receiver({ onBack, initialCode = "" }) {
   const socketRef = useRef(null);
   const pcRef = useRef(null);
   const dataChannelRef = useRef(null);
-  const keyPairRef = useRef(null);
-  const localPubJwkRef = useRef(null);
   const aesKeyRef = useRef(null);
   const workerPoolRef = useRef(null);
   const remoteDescSetRef = useRef(false);
@@ -52,9 +53,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
   const transferStartRef = useRef(0);
   const lastUiUpdateRef = useRef(0);
   const finalizeTimerRef = useRef(null);
-  const iceConfigRef = useRef(null);
   const currentAttemptRef = useRef(0);
-  const currentModeRef = useRef("direct");
   const connectedOnceRef = useRef(false);
 
   const updateStatus = useCallback((nextStatus) => {
@@ -101,8 +100,6 @@ export default function Receiver({ onBack, initialCode = "" }) {
       workerPoolRef.current.terminate();
       workerPoolRef.current = null;
     }
-    keyPairRef.current = null;
-    localPubJwkRef.current = null;
     aesKeyRef.current = null;
     remoteDescSetRef.current = false;
     receivedChunksRef.current = [];
@@ -113,9 +110,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     nextFlushSeqRef.current = 0;
     reorderMapRef.current.clear();
     inFlightDecryptsRef.current.clear();
-    iceConfigRef.current = null;
     currentAttemptRef.current = 0;
-    currentModeRef.current = "direct";
     connectedOnceRef.current = false;
   }, []);
 
@@ -337,116 +332,84 @@ export default function Receiver({ onBack, initialCode = "" }) {
     ]
   );
 
-  async function setupPeerConnection(
-    sessionCode,
-    offerSdp,
-    { mode = "direct", restart = false, attempt = 1 } = {}
-  ) {
-    if (attempt <= currentAttemptRef.current) return;
+  async function setupPeerConnection(sessionCode, offerSdp, attempt, keysReady) {
+    const config = CONNECTION_ATTEMPTS[attempt - 1];
+    if (
+      !Number.isInteger(attempt) || attempt <= currentAttemptRef.current ||
+      attempt > METERED_RELAY_ATTEMPT || connectedOnceRef.current
+    ) return;
+
+    const socket = socketRef.current;
     currentAttemptRef.current = attempt;
     remoteDescSetRef.current = false;
     iceQueueRef.current = [];
+
     try {
-      if (!iceConfigRef.current) {
-        iceConfigRef.current = await resolveIceConfig();
-      }
-      const iceConfig = mode === "relay"
-        ? await resolveRelayIceConfig(socketRef.current, sessionCode, iceConfigRef.current)
-        : iceConfigRef.current;
-      if (cancelledRef.current || currentAttemptRef.current !== attempt) return;
+      await keysReady;
+      const iceServers = config?.iceServers ?? await getMeteredIceServers(socket, sessionCode);
+      if (socketRef.current !== socket || currentAttemptRef.current !== attempt) return;
+      if (!aesKeyRef.current) throw new Error("Could not establish encryption keys.");
+      if (!config && !iceServers.length) throw new Error(DIRECT_CONNECTION_ERROR);
 
-      const { stunOnlyServers, allIceServers } = iceConfig;
-      const canReusePc =
-        pcRef.current &&
-        restart &&
-        mode === "direct" &&
-        currentModeRef.current === "direct";
+      dataChannelRef.current?.close();
+      dataChannelRef.current = null;
+      pcRef.current?.close();
 
-      let pc = pcRef.current;
-      if (!canReusePc) {
-        if (dataChannelRef.current) {
-          try {
-            dataChannelRef.current.close();
-          } catch {
-            // Ignore
+      if (attempt > 1) setConnectionMode(config ? "Trying STUN" : "Trying Metered relay");
+      const pc = createPeerConnection(
+        onMessage,
+        ({ type, candidate, state, channel }) => {
+          if (attempt !== currentAttemptRef.current || socketRef.current !== socket) return;
+          if (type === "ice") {
+            socket.emit("signal", {
+              code: sessionCode,
+              payload: { type: "ice", candidate, attempt },
+            });
+          } else if (type === "channelOpen") {
+            connectedOnceRef.current = true;
+            dataChannelRef.current = channel;
+            transferStartRef.current = Date.now();
+            detectConnectionMode(pc).then((label) => {
+              if (socketRef.current === socket) setConnectionMode(label || "Connected");
+            });
+            updateStatus("receiving");
+          } else if (
+            type === "state" &&
+            state === "failed" &&
+            connectedOnceRef.current &&
+            statusRef.current !== "completed"
+          ) {
+            setError("The direct connection was lost during transfer.");
+            updateStatus("error");
+            cleanupConnections(false);
           }
-          dataChannelRef.current = null;
-        }
-        if (pcRef.current) {
-          try {
-            pcRef.current.close();
-          } catch {
-            // Ignore
-          }
-          pcRef.current = null;
-        }
-
-        currentModeRef.current = mode;
-        const iceServers = mode === "relay" ? allIceServers : stunOnlyServers;
-        pc = createPeerConnection(
-          onMessage,
-          ({ type, candidate, state, channel }) => {
-            if (attempt !== currentAttemptRef.current || cancelledRef.current) return;
-            if (type === "ice" && socketRef.current) {
-              socketRef.current.emit("signal", {
-                code: sessionCode,
-                payload: { type: "ice", candidate, attempt },
-              });
-            } else if (type === "channelOpen") {
-              connectedOnceRef.current = true;
-              dataChannelRef.current = channel;
-              transferStartRef.current = Date.now();
-              detectConnectionMode(pc).then((label) => {
-                if (label && !cancelledRef.current) {
-                  setConnectionMode(label);
-                }
-              });
-              updateStatus("receiving");
-            } else if (type === "state") {
-              // Only report failure if we were already connected or on final relay mode
-              if (
-                state === "failed" &&
-                statusRef.current !== "completed" &&
-                (connectedOnceRef.current || mode === "relay")
-              ) {
-                setError(
-                  "Peer-to-peer connection failed. Strict NAT/firewall detected."
-                );
-                updateStatus("error");
-                cleanupConnections(false);
-              }
-            }
-          },
-          iceServers
-        );
-        pcRef.current = pc;
-      }
-
+        },
+        iceServers
+      );
+      pcRef.current = pc;
       await pc.setRemoteDescription(new RTCSessionDescription(offerSdp));
-      if (cancelledRef.current || currentAttemptRef.current !== attempt) return;
+      if (pc !== pcRef.current || attempt !== currentAttemptRef.current) return;
       remoteDescSetRef.current = true;
 
-      while (iceQueueRef.current.length > 0) {
+      while (pc === pcRef.current && attempt === currentAttemptRef.current && iceQueueRef.current.length > 0) {
         const candidate = iceQueueRef.current.shift();
         await pc.addIceCandidate(candidate).catch(console.error);
       }
 
+      if (pc !== pcRef.current || attempt !== currentAttemptRef.current) return;
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      if (cancelledRef.current || currentAttemptRef.current !== attempt) return;
+      if (pc !== pcRef.current || attempt !== currentAttemptRef.current) return;
 
-      socketRef.current?.emit("signal", {
+      socket.emit("signal", {
         code: sessionCode,
         payload: { type: "answer", sdp: pc.localDescription, attempt },
       });
-
-      if (!connectedOnceRef.current) {
-        updateStatus("connected");
-      }
     } catch (err) {
-      if (cancelledRef.current || currentAttemptRef.current !== attempt) return;
+      if (socketRef.current !== socket || currentAttemptRef.current !== attempt) return;
       setError(err.message || "Failed to establish WebRTC connection");
       updateStatus("error");
+      cleanupConnections(false);
     }
   }
 
@@ -534,6 +497,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
         cleanupConnections(false);
       });
 
+      let localKeys;
+      let keysReady;
       socket.on("session-ready", async (fileMeta) => {
         if (sessionReady) return;
         sessionReady = true;
@@ -544,34 +509,32 @@ export default function Receiver({ onBack, initialCode = "" }) {
         setReceivedFileSize(fileMeta?.size || 0);
 
         try {
-          const { keyPair, publicJwk } = await generateECDHKeyPair();
-          keyPairRef.current = keyPair;
-          localPubJwkRef.current = publicJwk;
-          socket.emit("public-key", { code: cleanCode, publicKey: publicJwk });
+          localKeys = generateECDHKeyPair();
+          const { publicJwk } = await localKeys;
+          if (socketRef.current === socket) {
+            socket.emit("public-key", { code: cleanCode, publicKey: publicJwk });
+          }
         } catch (err) {
+          if (socketRef.current !== socket) return;
           setError("Web Crypto key generation failed: " + err.message);
           updateStatus("error");
+          cleanupConnections(false);
         }
       });
 
-      socket.on("public-key", async (remotePublicKey) => {
-        if (!keyPairRef.current || aesKeyRef.current) return;
-        try {
-          aesKeyRef.current = await deriveAESKey(
-            keyPairRef.current.privateKey,
-            remotePublicKey
-          );
-          const pool = await createCryptoWorkerPool(aesKeyRef.current);
-          if (cancelledRef.current) {
+      socket.on("public-key", (remotePublicKey) => {
+        if (!localKeys || keysReady) return;
+        keysReady = localKeys.then(async ({ keyPair, publicJwk }) => {
+          const aesKey = await deriveAESKey(keyPair.privateKey, remotePublicKey);
+          const derivedCode = await deriveSafetyCode(publicJwk, remotePublicKey);
+          if (socketRef.current !== socket) return;
+          const pool = await createCryptoWorkerPool(aesKey);
+          if (socketRef.current !== socket) {
             pool.terminate();
             return;
           }
+          aesKeyRef.current = aesKey;
           workerPoolRef.current = pool;
-          const derivedCode = await deriveSafetyCode(
-            localPubJwkRef.current,
-            remotePublicKey
-          );
-          if (cancelledRef.current) return;
           setSafetyCode(derivedCode);
           updateStatus("connected");
 
@@ -579,33 +542,23 @@ export default function Receiver({ onBack, initialCode = "" }) {
             const { seq, payload } = chunkQueueRef.current.shift();
             dispatchDecryptTask(seq, payload);
           }
-        } catch (err) {
+        }).catch((err) => {
+          if (socketRef.current !== socket) return;
           setError("Key derivation failed: " + err.message);
           updateStatus("error");
-        }
+          cleanupConnections(false);
+        });
       });
 
       socket.on("signal", async (data) => {
         if (!data) return;
 
-        if (data.type === "offer") {
-          // Wait briefly for AES key if offer raced slightly ahead of public-key
-          const start = Date.now();
-          while (!aesKeyRef.current && !cancelledRef.current) {
-            if (Date.now() - start > 15000) {
-              setError("Timed out waiting for encryption key.");
-              updateStatus("error");
-              return;
-            }
-            await new Promise((r) => setTimeout(r, 25));
-          }
-          if (!cancelledRef.current) {
-            await setupPeerConnection(cleanCode, data.sdp, {
-              mode: data.mode || "direct",
-              restart: Boolean(data.restart),
-              attempt: data.attempt || 1,
-            });
-          }
+        if (data.type === "connection-failed") {
+          setError(DIRECT_CONNECTION_ERROR);
+          updateStatus("error");
+          cleanupConnections(false);
+        } else if (data.type === "offer" && keysReady) {
+          await setupPeerConnection(cleanCode, data.sdp, data.attempt || 1, keysReady);
         } else if (data.type === "ice") {
           if (data.attempt && data.attempt !== currentAttemptRef.current) {
             return;
@@ -666,26 +619,12 @@ export default function Receiver({ onBack, initialCode = "" }) {
     setSpeedText("");
   };
 
-  const handleRetry = () => {
-    cleanupConnections(false);
-    updateStatus("idle");
-    setProgress(0);
-    setError("");
-    setSafetyCode("");
-    setConnectionMode("");
-    setSpeedText("");
-  };
-
-  const isBusy =
-    status !== "idle" && status !== "error";
+  const canEnterCode = status === "idle" || status === "error";
 
   return (
     <div className="app-shell">
       <nav className="app-nav">
-        <div className="app-logo">
-          <div className="app-logo-circle">C</div>
-          <span className="app-logo-text">CipherDrop</span>
-        </div>
+        <Brand />
         <button
           onClick={() => {
             cleanupConnections(false);
@@ -699,143 +638,76 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
       <main className="receiver-page-main">
         <div className="receiver-page-inner">
-          <div className="receiver-card">
-            <div className="receiver-card-header">
-              <div className="receiver-lock-icon-circle">🔒</div>
-              <h1 className="receiver-heading">Receive Files</h1>
-              <p className="receiver-subtitle">
-                Enter the 6-digit code from the sender to start receiving
+          <h1 className="receiver-heading">Receive a file</h1>
+          {error && <div className="receiver-error-modern" role="alert">{error}</div>}
+
+          {canEnterCode && (
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              if (code.length === 6) join();
+            }}>
+              <div className="receiver-code-section">
+                <label className="receiver-code-label" htmlFor="session-code-input">
+                  Transfer code
+                </label>
+                <input
+                  id="session-code-input"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={code}
+                  onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="000000"
+                  className="receiver-code-input"
+                />
+              </div>
+              <button type="submit" disabled={code.length !== 6} className="receiver-primary-btn">
+                Receive file
+              </button>
+            </form>
+          )}
+
+          {status === "checking" && (
+            <div className="sender-status-pill" role="status">Checking transfer code…</div>
+          )}
+          {(status === "waiting" || status === "connected") && (
+            <div className="sender-status-pill" role="status">Connecting to the sender…</div>
+          )}
+
+          {safetyCode && (
+            <div className="safety-code-badge">
+              <span>Safety code</span>
+              <strong>{safetyCode}</strong>
+              {connectionMode && <span>· {connectionMode}</span>}
+            </div>
+          )}
+
+          {status === "receiving" && (
+            <div className="receiver-progress-section">
+              <div className="receiver-file-summary">
+                <p className="receiver-file-name">{receivedFileName}</p>
+                <p className="receiver-file-size">{formatBytes(receivedFileSize)}</p>
+              </div>
+              <div className="receiver-progress-track-modern" role="progressbar" aria-label="File received" aria-valuenow={progress}>
+                <div className="receiver-progress-fill-modern" style={{ width: `${progress}%` }} />
+              </div>
+              <p className="receiver-progress-text-modern">
+                {progress}% received{speedText ? ` · ${speedText}` : ""}
               </p>
             </div>
+          )}
 
-            {error && <div className="receiver-error-modern">{error}</div>}
-
-            <div className="receiver-code-section">
-              <label className="receiver-code-label" htmlFor="session-code-input">
-                Security Code
-              </label>
-              <input
-                id="session-code-input"
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && code.trim().length === 6 && status === "idle") {
-                    join();
-                  }
-                }}
-                placeholder="Enter 6-digit code"
-                disabled={isBusy}
-                className="receiver-code-input"
-              />
+          {status === "completed" && (
+            <div className="receiver-success-modern" role="status">
+              {receivedFileName} received. Download started.
             </div>
+          )}
 
-            {status === "idle" && (
-              <div className="receiver-info-banner">
-                <p>
-                  Your file is decrypted directly inside your browser — the server never sees your data.
-                </p>
-              </div>
-            )}
-
-            {status === "idle" && (
-              <button
-                onClick={join}
-                disabled={code.trim().length < 6}
-                className={
-                  "receiver-primary-btn " +
-                  (code.trim().length < 6 ? "receiver-primary-btn-disabled" : "")
-                }
-              >
-                Retrieve File
-              </button>
-            )}
-
-            {status === "checking" && (
-              <div className="sender-status-pill">
-                Checking code &amp; waking server...
-              </div>
-            )}
-
-            {status === "waiting" && (
-              <div className="sender-status-pill">
-                Connecting to sender...
-              </div>
-            )}
-
-            {status === "connected" && (
-              <div className="sender-status-pill">
-                Keys verified — opening encrypted P2P tunnel...
-              </div>
-            )}
-
-            {safetyCode && (
-              <div className="safety-code-badge">
-                <span>Key Verification:</span>{" "}
-                <strong>{safetyCode}</strong>
-                {connectionMode && (
-                  <span> • {connectionMode}</span>
-                )}
-              </div>
-            )}
-
-            {status === "receiving" && (
-              <div className="receiver-progress-section">
-                <div className="receiver-file-summary">
-                  <p className="receiver-file-name">
-                    <strong>File:</strong> {receivedFileName}
-                  </p>
-                  <p className="receiver-file-size">
-                    <strong>Size:</strong> {formatBytes(receivedFileSize)}
-                  </p>
-                </div>
-
-                <div className="receiver-progress-track-modern">
-                  <div
-                    className="receiver-progress-fill-modern"
-                    style={{ width: `${progress}%` }}
-                  />
-                </div>
-                <p className="receiver-progress-text-modern">
-                  {progress}% received{speedText ? ` • ${speedText}` : ""}
-                </p>
-              </div>
-            )}
-
-            {status === "completed" && (
-              <div className="receiver-success-modern">
-                ✅ {receivedFileName} received and decrypted! Download started.
-              </div>
-            )}
-
-            {status === "error" && (
-              <button onClick={handleRetry} className="receiver-primary-btn">
-                Try Again
-              </button>
-            )}
-
-            {status !== "idle" && (
-              <button
-                onClick={handleCancel}
-                className="receiver-secondary-btn-modern"
-              >
-                {status === "completed" ? "Receive Another File" : "Cancel"}
-              </button>
-            )}
-
-            <div className="receiver-status-footer">
-              <p>
-                <strong>Status:</strong> {status}
-              </p>
-              {code && (
-                <p>
-                  <strong>Session Code:</strong> {code}
-                </p>
-              )}
-            </div>
-          </div>
+          {!canEnterCode && (
+            <button onClick={handleCancel} className="receiver-secondary-btn-modern">
+              {status === "completed" ? "Receive another file" : "Cancel"}
+            </button>
+          )}
         </div>
       </main>
     </div>

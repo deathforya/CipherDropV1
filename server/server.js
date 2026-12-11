@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 import { Server } from "socket.io";
 import cors from "cors";
 import express from "express";
+import { createMeteredRelayResolver } from "./utils/metered.js";
 import {
   createSession,
   getSession,
@@ -16,7 +17,7 @@ import {
 
 const DEFAULT_STUN_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
-  { urls: "stun:stun.cloudflare.com:3478" },
+  { urls: "stun:global.stun.twilio.com:3478" },
 ];
 
 const MAX_FILE_SIZE_BYTES =
@@ -33,59 +34,9 @@ function parseCorsOrigin(rawOrigin) {
   return origins.length === 1 ? origins[0] : origins;
 }
 
-function getStaticTurnServers() {
-  const rawUrls = process.env.TURN_URLS || process.env.TURN_URL;
-  const username = process.env.TURN_USERNAME || process.env.TURN_USER;
-  const credential = process.env.TURN_CREDENTIAL || process.env.TURN_PASS;
-
-  if (!rawUrls) return [];
-
-  const urls = rawUrls
-    .split(",")
-    .map((u) => u.trim())
-    .filter(Boolean);
-
-  if (urls.length === 0) return [];
-
-  const entry = { urls: urls.length === 1 ? urls[0] : urls };
-  if (username) entry.username = username;
-  if (credential) entry.credential = credential;
-  return [entry];
-}
-
-async function generateCloudflareIceServers() {
-  const { CF_TURN_KEY_ID: keyId, CF_TURN_API_TOKEN: secret } = process.env;
-  if (!keyId || !secret) return [];
-
-  const configuredTtl = Number(process.env.CF_TURN_TTL_SECONDS);
-  const ttl = Number.isInteger(configuredTtl) && configuredTtl > 0 ? configuredTtl : 3600;
-
-  try {
-    const response = await fetch(
-      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ ttl }),
-        signal: AbortSignal.timeout(5000),
-      }
-    );
-    if (!response.ok) {
-      console.warn("Cloudflare TURN API returned:", response.status);
-      return [];
-    }
-
-    const { iceServers } = await response.json();
-    if (Array.isArray(iceServers)) return iceServers;
-    console.warn("Cloudflare TURN API returned an invalid ICE server list");
-  } catch (error) {
-    console.warn("Cloudflare TURN request failed:", error.name);
-  }
-  return [];
-}
-
 export function createCipherDropServer() {
   const corsOrigin = parseCorsOrigin(process.env.CORS_ORIGIN);
+  const resolveMeteredRelay = createMeteredRelayResolver();
 
   const app = express();
   app.use(cors({ origin: corsOrigin }));
@@ -103,8 +54,6 @@ export function createCipherDropServer() {
     const clientBuild = fileURLToPath(new URL("../client/build", import.meta.url));
     app.use(express.static(clientBuild));
   }
-
-
   app.get("/", (_req, res) => {
     res.json({ ok: true, service: "cipherdrop-signaling" });
   });
@@ -119,9 +68,8 @@ export function createCipherDropServer() {
   });
 
   app.get("/api/ice-servers", (_req, res) => {
-    const iceServers = [...DEFAULT_STUN_SERVERS, ...getStaticTurnServers()];
     res.set("Cache-Control", "no-store");
-    return res.json({ iceServers });
+    return res.json({ iceServers: DEFAULT_STUN_SERVERS });
   });
 
   app.post("/api/create-session", (req, res) => {
@@ -231,27 +179,20 @@ export function createCipherDropServer() {
       }
     });
 
-    socket.on("relay-ice-servers", async (rawCode, reply) => {
+    socket.on("metered-ice-servers", async (rawCode, reply) => {
       if (typeof reply !== "function") return;
       const code = typeof rawCode === "string" ? rawCode.trim() : "";
       const session = getSession(code);
       if (
         !session?.senderSocket || !session.receiverSocket ||
-        session.senderSocket === session.receiverSocket || !socket.rooms.has(code)
+        session.senderSocket === session.receiverSocket || !socket.rooms.has(code) ||
+        (session.senderSocket !== socket.id && session.receiverSocket !== socket.id)
       ) {
         reply({ iceServers: [] });
         return;
       }
 
-      const role = session.senderSocket === socket.id ? "sender" : "receiver";
-      if (role === "receiver" && session.receiverSocket !== socket.id) {
-        reply({ iceServers: [] });
-        return;
-      }
-
-      session.relayCredentials ??= {};
-      session.relayCredentials[role] ??= generateCloudflareIceServers();
-      const iceServers = await session.relayCredentials[role];
+      const iceServers = await resolveMeteredRelay();
       reply({ iceServers });
     });
 

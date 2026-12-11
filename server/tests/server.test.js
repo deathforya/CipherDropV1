@@ -73,27 +73,19 @@ describe("signaling HTTP API", () => {
     assert.equal(body.status, "healthy");
   });
 
-  it("returns default STUN servers and optional static TURN servers", async () => {
-    process.env.TURN_URLS = "turn:turn.cloudflare.com:3478?transport=udp";
-    process.env.TURN_USERNAME = "cf-user";
-    process.env.TURN_CREDENTIAL = "cf-pass";
+  it("returns only STUN servers, including with legacy relay settings present", async () => {
+    const previousUrls = process.env.TURN_URLS;
+    process.env.TURN_URLS = "turn:example.invalid:3478";
     try {
       const res = await fetch(`${baseUrl}/api/ice-servers`);
       assert.equal(res.status, 200);
-      const body = await res.json();
-      assert.ok(Array.isArray(body.iceServers));
-      assert.ok(body.iceServers.some((s) => s.urls === "stun:stun.cloudflare.com:3478"));
-      assert.ok(
-        body.iceServers.some(
-          (s) =>
-            s.urls === "turn:turn.cloudflare.com:3478?transport=udp" &&
-            s.username === "cf-user"
-        )
-      );
+      assert.equal(res.headers.get("cache-control"), "no-store");
+      const { iceServers } = await res.json();
+      assert.ok(iceServers.length > 1);
+      assert.ok(iceServers.every(({ urls }) => urls.startsWith("stun:")));
     } finally {
-      delete process.env.TURN_URLS;
-      delete process.env.TURN_USERNAME;
-      delete process.env.TURN_CREDENTIAL;
+      if (previousUrls === undefined) delete process.env.TURN_URLS;
+      else process.env.TURN_URLS = previousUrls;
     }
   });
 

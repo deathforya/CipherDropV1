@@ -33,13 +33,11 @@ Deploy the repository as a Node web service from the repository root. Express se
 
 For separate frontend and backend hosts, set `REACT_APP_API_URL` to the backend URL when building the client and set `CORS_ORIGIN` to the frontend origin on the server.
 
-## Cloudflare TURN
+## Direct connections
 
-Create a [Cloudflare Realtime TURN key](https://developers.cloudflare.com/realtime/turn/generate-credentials/). Add its ID as `CF_TURN_KEY_ID` and its secret as `CF_TURN_API_TOKEN` in the hosting provider's environment settings, or in `server/.env` for local development. See [server/.env.example](server/.env.example).
+CipherDrop first tries addresses from the devices themselves. If that fails, it uses STUN to discover internet-facing addresses and retries the direct connection. The signaling server exchanges setup messages, and file data travels through the WebRTC DataChannel between peers. On networks that block all direct paths, try a shared Wi-Fi network or switch networks.
 
-CipherDrop tries a direct connection using STUN first. If it needs a relay, each peer in the paired session requests temporary credentials over Socket.IO. Credentials expire after one hour by default. Set `CF_TURN_TTL_SECONDS` to adjust the lifetime for your expected transfer duration.
-
-Without Cloudflare credentials, direct connections remain available. Existing self-hosted deployments can also use `TURN_URLS`, `TURN_USERNAME`, and `TURN_CREDENTIAL` for a static TURN fallback.
+Set `METERED_TURN_DOMAIN` and `METERED_TURN_API_KEY` on the server to enable Metered TURN as the final fallback. Use the API key for an individual TURN credential from the Metered dashboard. Paired peers receive the relay configuration only when they reach that fallback. File data on the relay is still encrypted by the sending browser.
 
 ## Tests
 
