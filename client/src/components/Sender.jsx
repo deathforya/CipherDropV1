@@ -290,7 +290,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
     const socket = socketRef.current;
     const config = CONNECTION_ATTEMPTS[attempt - 1];
-    if (attempt > 1) setConnectionMode(config ? "Trying STUN" : "Trying Metered relay");
+    setConnectionMode(config ? "Connecting directly" : "Trying Metered relay");
     try {
       const iceServers = config?.iceServers ?? await getMeteredIceServers(socket, sessionCode);
       if (attempt !== attemptRef.current || socketRef.current !== socket) return;
@@ -501,6 +501,16 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       let localKeys;
       let keyExchangeStarted = false;
 
+      socket.on("session-not-found", () => {
+        setError("Session could not be joined. Refresh both devices and try again.");
+        updateStatus("error");
+        cleanupConnections(false);
+      });
+      socket.on("session-full", () => {
+        setError("This transfer session is already occupied.");
+        updateStatus("error");
+        cleanupConnections(false);
+      });
       socket.on("session-ready", async () => {
         if (localKeys) return;
         try {

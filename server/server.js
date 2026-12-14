@@ -163,8 +163,10 @@ export function createCipherDropServer() {
   });
 
   io.on("connection", (socket) => {
-    socket.on("join-session", ({ code: rawCode, role, senderToken } = {}) => {
-      if (!allow("join:" + socket.handshake.address, 60) || !allow("socket:" + socket.id, 15)) {
+    socket.on("join-session", (data = {}) => {
+      const { code: rawCode, role, senderToken } = data && typeof data === "object" ? data : {};
+      const ip = app.get("trust proxy fn") && Number(process.env.TRUST_PROXY_HOPS) === 1 ? (String(socket.handshake.headers["x-forwarded-for"] || "").split(",").pop().trim() || socket.handshake.address) : socket.handshake.address;
+      if (!allow("join:" + ip, 60) || !allow("socket:" + socket.id, 15)) {
         socket.emit("session-not-found");
         return;
       }
@@ -227,7 +229,8 @@ export function createCipherDropServer() {
       reply({ iceServers });
     });
 
-    socket.on("signal", ({ code: rawCode, payload } = {}) => {
+    socket.on("signal", (data = {}) => {
+      const { code: rawCode, payload } = data && typeof data === "object" ? data : {};
       const code = typeof rawCode === "string" ? rawCode.trim() : "";
       if (!code || !payload || !socket.rooms.has(code)) {
         return;
@@ -253,7 +256,8 @@ export function createCipherDropServer() {
       socket.to(code).emit("public-key", publicKey);
     });
 
-    socket.on("cleanup-session", ({ code: rawCode } = {}) => {
+    socket.on("cleanup-session", (data = {}) => {
+      const { code: rawCode } = data && typeof data === "object" ? data : {};
       const code = typeof rawCode === "string" ? rawCode.trim() : "";
       if (!code) return;
       const s = getSession(code);

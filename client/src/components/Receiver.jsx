@@ -257,10 +257,11 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
   const dispatchDecryptTask = useCallback(
     (seq, payload) => {
+      const generation = generationRef.current;
       const task = processEncryptedPayload(seq, payload)
         .catch((err) => {
           console.error("Receive error:", err);
-          if (!cancelledRef.current && statusRef.current !== "completed") {
+          if (!cancelledRef.current && generation === generationRef.current && statusRef.current !== "completed") {
             setError(`Transfer error: ${err.message}`);
             updateStatus("error");
             cleanupConnections(false);
@@ -308,9 +309,11 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
       if (rawData instanceof Blob) {
         const seq = nextSeqRef.current++;
+        const generation = generationRef.current;
         const task = rawData
           .arrayBuffer()
           .then((buf) => {
+            if (cancelledRef.current || generation !== generationRef.current) return;
             if (!aesKeyRef.current) {
               chunkQueueRef.current.push({ seq, payload: buf });
               return;
@@ -343,8 +346,9 @@ export default function Receiver({ onBack, initialCode = "" }) {
         if (msg.type === "done" || msg.done) {
           if (finalizingRef.current) return;
           finalizingRef.current = true;
+          const generation = generationRef.current;
           Promise.all(Array.from(inFlightDecryptsRef.current)).then(() => {
-            if (!cancelledRef.current && statusRef.current !== "error") {
+            if (!cancelledRef.current && generation === generationRef.current && statusRef.current !== "error") {
               finalizeDownload();
             }
           });
