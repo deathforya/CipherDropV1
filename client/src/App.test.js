@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import App from "./App";
 import { wakeServer } from "./api/api";
 
@@ -17,15 +17,21 @@ describe("CipherDrop App", () => {
   });
 
   test("renders landing page and navigates to sender and receiver", () => {
+    jest.useFakeTimers();
+    try {
     render(<App />);
     expect(screen.getByRole("heading", { name: /send files directly/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /send files/i }));
-    expect(screen.getByRole("heading", { name: /send files/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /send files directly/i, hidden: true })).toBeInTheDocument();
+    act(() => jest.advanceTimersByTime(1180));
+    expect(screen.getByRole("heading", { name: /^send files$/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /back/i }));
     fireEvent.click(screen.getByRole("button", { name: /receive files/i }));
+    act(() => jest.advanceTimersByTime(1180));
     expect(screen.getByLabelText(/transfer code/i)).toBeInTheDocument();
+    } finally { jest.useRealTimers(); }
   });
 
   test("opens receiver view pre-filled when ?code=123456 is in URL", () => {

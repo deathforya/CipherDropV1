@@ -474,16 +474,44 @@ button:disabled { cursor: default; opacity: .52; }
 .liquid-track > div { position: relative; overflow: hidden; border-radius: inherit; background: linear-gradient(90deg, #37785c, #75aa89); transition: width .38s cubic-bezier(.18,.8,.28,1); }
 .liquid-track > div::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(115deg, transparent 0 18px, #fff5 25px, transparent 33px 44px); animation: liquid-track-current 1s linear infinite; }
 @keyframes liquid-track-current { from { background-position: 0 0; } to { background-position: 88px 0; } }
-.route-stage { position: relative; isolation: isolate; min-height: 100svh; }
-.route-water { position: fixed; z-index: 5; inset: 0; overflow: hidden; pointer-events: none; animation: route-water-fade .8s ease-out both; }
-.route-water i { position: absolute; left: 50%; top: 43%; width: min(88vw, 720px); aspect-ratio: 1; border-radius: 43% 57% 51% 49%; border: 2px solid #7ab79a55; box-shadow: inset 0 0 28px #91c4ab33, 0 0 25px #9bcbb52b; background: conic-gradient(from 20deg, transparent 12%, #9dd1b638 26%, transparent 42%, #e5f7ee55 64%, transparent 85%); animation: route-water-spin .8s cubic-bezier(.16,.7,.25,1) both; }
-.route-water i:nth-child(2) { width: min(67vw, 530px); animation-delay: .035s; border-color: #b2d9c577; }
-.route-water i:nth-child(3) { width: min(48vw, 370px); animation-delay: .07s; border-color: #fff9; }
-.route-water-receive i { animation-name: route-water-spin-reverse; }
-@keyframes route-water-spin { from { transform: translate(-50%,-50%) rotate(-115deg) scale(.22); } to { transform: translate(-50%,-50%) rotate(120deg) scale(1.65); } }
-@keyframes route-water-spin-reverse { from { transform: translate(-50%,-50%) rotate(115deg) scale(.22); } to { transform: translate(-50%,-50%) rotate(-120deg) scale(1.65); } }
-@keyframes route-water-fade { 0% { opacity: 0; } 20% { opacity: .8; } 100% { opacity: 0; visibility: hidden; } }
+
+
+/* Two-phase navigation: pull the whole landing surface into a visible vortex,
+   swap routes only at the covered midpoint, then open onto the destination. */
+.whirlpool-stage { min-height: 100svh; position: relative; isolation: isolate; }
+.whirlpool-page { min-height: 100svh; transform-origin: 50% 48%; }
+.whirlpool-suck { overflow: hidden; height: 100svh; }
+.whirlpool-suck .whirlpool-page { pointer-events: none; animation: whirlpool-suction 760ms cubic-bezier(.55,.06,.76,.46) both; }
+.whirlpool-receive.whirlpool-suck .whirlpool-page { animation-name: whirlpool-suction-reverse; }
+.whirlpool-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; overflow: hidden; pointer-events: none; }
+.whirlpool-suck .whirlpool-overlay { animation: whirlpool-cover 760ms ease-in both; }
+.whirlpool-water { width: max(145vw, 145vh); height: max(145vw, 145vh); flex: none; overflow: visible; transform-origin: center; }
+.whirlpool-suck .whirlpool-water { animation: whirlpool-spin-in 760ms cubic-bezier(.2,.65,.65,1) both; }
+.whirlpool-receive.whirlpool-suck .whirlpool-water { animation-name: whirlpool-spin-in-reverse; }
+.whirlpool-reveal .whirlpool-overlay { animation: whirlpool-uncover 420ms ease-out both; }
+.whirlpool-reveal .whirlpool-water { animation: whirlpool-spin-out 420ms ease-out both; }
+.whirlpool-receive.whirlpool-reveal .whirlpool-water { animation-name: whirlpool-spin-out-reverse; }
+.whirlpool-reveal .whirlpool-page { animation: whirlpool-arrive 420ms cubic-bezier(.18,.8,.25,1) both; }
+@keyframes whirlpool-suction {
+  0% { transform: scale(1) rotate(0); opacity: 1; }
+  25% { transform: scale(.97) rotate(-2deg); opacity: 1; }
+  65% { transform: scale(.58) rotate(21deg); opacity: .85; }
+  100% { transform: scale(.025) rotate(120deg); opacity: 0; }
+}
+@keyframes whirlpool-suction-reverse {
+  0% { transform: scale(1) rotate(0); opacity: 1; }
+  25% { transform: scale(.97) rotate(2deg); opacity: 1; }
+  65% { transform: scale(.58) rotate(-21deg); opacity: .85; }
+  100% { transform: scale(.025) rotate(-120deg); opacity: 0; }
+}
+@keyframes whirlpool-cover { 0% { opacity: 0; background: transparent; } 22% { opacity: .8; } 65% { opacity: 1; background: #e4efe647; } 100% { opacity: 1; background: var(--paper); } }
+@keyframes whirlpool-spin-in { 0% { transform: rotate(-95deg) scale(.16); } 45% { transform: rotate(40deg) scale(.95); } 100% { transform: rotate(250deg) scale(.62); } }
+@keyframes whirlpool-spin-in-reverse { 0% { transform: rotate(95deg) scale(.16); } 45% { transform: rotate(-40deg) scale(.95); } 100% { transform: rotate(-250deg) scale(.62); } }
+@keyframes whirlpool-uncover { from { opacity: 1; background: var(--paper); } to { opacity: 0; background: transparent; } }
+@keyframes whirlpool-spin-out { from { transform: rotate(250deg) scale(.62); } to { transform: rotate(370deg) scale(1.25); } }
+@keyframes whirlpool-spin-out-reverse { from { transform: rotate(-250deg) scale(.62); } to { transform: rotate(-370deg) scale(1.25); } }
+@keyframes whirlpool-arrive { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) {
-  .route-water { display: none; }
-  .transfer-card-fill::before, .transfer-card-fill::after, .liquid-track > div::after { animation: none !important; }
+  .whirlpool-overlay { display: none; }
+  .whirlpool-page { animation: none !important; }
 }
