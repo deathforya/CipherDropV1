@@ -38,7 +38,10 @@ test("round trips ordered files, MIME types and an empty file", async () => {
     expect(result[2].blob.type).toBe("application/octet-stream");
     expect(Array.from(new Uint8Array(await result[2].blob.arrayBuffer()))).toEqual([1, 2, 255]);
     await expect(unpackTransfer(payload.slice(0, -1), { type: BATCH_TYPE })).rejects.toThrow();
-    expect(createTransferPayload([first]).payload).toBe(first);
+    const single = createTransferPayload([first]);
+    expect(single.payload.name).toBe("cipherdrop-transfer.cdbatch");
+    expect(single.headerBytes).toBeGreaterThan(0);
+    expect((await unpackTransfer(single.payload, { type: BATCH_TYPE }))[0].name).toBe("hello.txt");
   } finally {
     global.File = original;
   }

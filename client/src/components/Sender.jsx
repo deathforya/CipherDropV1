@@ -20,6 +20,7 @@ import {
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed, formatDuration } from "../utils/format";
 import Brand from "./Brand";
+import { transferDigest } from "../utils/integrity";
 import { FilePreview, playCompletion } from "./TransferExtras";
 import TransferMotion from "./TransferMotion";
 import { createTransferPayload, fileKey, fileProgress, MAX_BATCH_FILES, MAX_TRANSFER_BYTES } from "../utils/batch";
@@ -246,11 +247,15 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     }
 
     if (cancelledRef.current) return;
+    const digest = await transferDigest(targetFile);
+    if (cancelledRef.current || channel !== dataChannelRef.current) return;
 
     await sendWithBackpressure(
       channel,
       JSON.stringify({
         type: "done",
+        digest,
+        digestVersion: 1,
         totalBytes,
         totalChunks,
       })
@@ -265,7 +270,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         updateStatus("error");
         cleanupConnections(true);
       }
-    }, 30000);
+    }, 120000);
   }
 
   function failConnection(sessionCode) {

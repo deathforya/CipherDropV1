@@ -64,3 +64,5 @@ npm test -- --watchAll=false
 - Sender joins require a private token returned by session creation; update both frontend and backend together.
 - Session endpoints and socket joins are rate limited. If the server is behind exactly one trusted reverse proxy, configure TRUST_PROXY_HOPS=1 only after confirming the proxy overwrites or safely appends forwarding headers. Otherwise limits use the direct peer address.
 - Interrupted transfers still require retry; durable resume and encrypted signaling metadata are not implemented.
+
+All newly sent files, including single-file transfers, use an encrypted manifest. The signaling service sees the generic payload name, batch MIME type and total byte size, not individual filenames or MIME types. The receiver validates a versioned SHA-256 hash chain over fixed 1 MiB payload blocks before acknowledging completion. This is not a conventional SHA-256 file checksum. Both peers must update together.

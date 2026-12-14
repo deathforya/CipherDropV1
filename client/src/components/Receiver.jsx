@@ -19,6 +19,7 @@ import {
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed } from "../utils/format";
 import Brand from "./Brand";
+import { transferDigest } from "../utils/integrity";
 import { playCompletion, downloadZip } from "./TransferExtras";
 import { BATCH_TYPE, unpackTransfer } from "../utils/batch";
 import { createReceiveStore } from "../utils/receiveStore";
@@ -214,7 +215,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     [flushOrderedChunks]
   );
 
-  const finalizeDownload = useCallback(async () => {
+  const finalizeDownload = useCallback(async (done) => {
     const channel = dataChannelRef.current;
     const meta = fileMetaRef.current || {};
     if (receivedBytesRef.current !== meta.size) {
@@ -227,6 +228,9 @@ export default function Receiver({ onBack, initialCode = "" }) {
     try {
       if (!store) throw new Error("Receive storage is unavailable.");
       const blob = await store.finish(meta.type || "application/octet-stream");
+      if (done.digestVersion !== 1 || !/^[a-f0-9]{64}$/.test(done.digest || "") || await transferDigest(blob) !== done.digest) {
+        throw new Error("Transfer integrity verification failed. Ask the sender to update CipherDrop and retry.");
+      }
       const files = await unpackTransfer(blob, meta);
       if (cancelledRef.current || dataChannelRef.current !== channel) return;
       retainedStoreRef.current = store;
@@ -352,7 +356,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
           const generation = generationRef.current;
           Promise.all(Array.from(inFlightDecryptsRef.current)).then(() => {
             if (!cancelledRef.current && generation === generationRef.current && statusRef.current !== "error") {
-              finalizeDownload();
+              finalizeDownload(msg);
             }
           });
           return;

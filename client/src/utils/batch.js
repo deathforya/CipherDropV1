@@ -13,10 +13,6 @@ export function createTransferPayload(files) {
   if (!files.length || files.length > MAX_BATCH_FILES) {
     throw new Error("Select between 1 and 100 files.");
   }
-  if (files.length === 1 && files[0].type !== BATCH_TYPE) {
-    if (files[0].size > MAX_TRANSFER_BYTES) throw new Error("Transfer exceeds the 1 GB limit.");
-    return { payload: files[0], headerBytes: 0 };
-  }
   const manifest = new TextEncoder().encode(JSON.stringify(files.map(file => ({
     name: file.name, size: file.size, type: file.type,
   }))));
@@ -24,7 +20,7 @@ export function createTransferPayload(files) {
   const prefix = new Uint8Array(4);
   new DataView(prefix.buffer).setUint32(0, manifest.length);
   const headerBytes = prefix.length + manifest.length;
-  const payload = new File([prefix, manifest, ...files], "cipherdrop-" + files.length + "-files.cdbatch", { type: BATCH_TYPE });
+  const payload = new File([prefix, manifest, ...files], "cipherdrop-transfer.cdbatch", { type: BATCH_TYPE });
   if (payload.size > MAX_TRANSFER_BYTES) throw new Error("Transfer exceeds the 1 GB limit (including batch metadata).");
   return { payload, headerBytes };
 }
