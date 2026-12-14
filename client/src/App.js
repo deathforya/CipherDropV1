@@ -20,6 +20,7 @@ function getInitialRoute() {
 export default function App() {
   const initial = getInitialRoute();
   const [page, setPage] = useState(initial.page);
+  const [entryDirection, setEntryDirection] = useState("");
   const [initialCode, setInitialCode] = useState(initial.initialCode);
   const [sessionCreatedAt, setSessionCreatedAt] = useState(null);
 
@@ -44,31 +45,37 @@ export default function App() {
     clearCodeFromUrl();
     setInitialCode("");
     setSessionCreatedAt(null);
+    setEntryDirection("send");
     setPage("sender");
   };
 
   const handleGoReceiver = () => {
+    setEntryDirection("receive");
     setPage("receiver");
   };
 
   const handleBack = () => {
     clearCodeFromUrl();
     setInitialCode("");
+    setEntryDirection("");
     setPage("landing");
   };
 
   if (page === "sender") {
     return (
+      <div className="route-stage">
+      {entryDirection && <div className={"route-water route-water-" + entryDirection} aria-hidden="true"><i /><i /><i /></div>}
       <Sender
         onBack={handleBack}
         onSessionCreated={(timestamp) => setSessionCreatedAt(timestamp)}
         sessionCreatedAt={sessionCreatedAt}
       />
+      </div>
     );
   }
 
   if (page === "receiver") {
-    return <Receiver onBack={handleBack} initialCode={initialCode} />;
+    return <div className="route-stage">{entryDirection && <div className={"route-water route-water-" + entryDirection} aria-hidden="true"><i /><i /><i /></div>}<Receiver onBack={handleBack} initialCode={initialCode} /></div>;
   }
 
   return (

@@ -704,7 +704,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
                 <p className="receiver-file-name">{receivedFileName}</p>
                 <p className="receiver-file-size">{formatBytes(receivedFileSize)}</p>
               </div>
-              <div className="receiver-progress-track-modern" role="progressbar" aria-label="File received" aria-valuenow={progress}>
+              <div className="receiver-progress-track-modern liquid-track" role="progressbar" aria-label="File received" aria-valuenow={progress}>
                 <div className="receiver-progress-fill-modern" style={{ width: `${progress}%` }} />
               </div>
               <p className="receiver-progress-text-modern">

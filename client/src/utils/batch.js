@@ -53,7 +53,7 @@ export async function unpackTransfer(blob, meta) {
         !Number.isSafeInteger(item.size) || item.size < 0 || item.size > blob.size - offset) {
       throw new Error("Invalid file metadata in batch.");
     }
-    const name = item.name.replace(/[\\/\u0000-\u001f]/g, "_");
+    const name = Array.from(item.name, char => char.charCodeAt(0) < 32 || char === "/" || char === "\\" ? "_" : char).join("");
     const fileBlob = blob.slice(offset, offset + item.size, item.type);
     offset += item.size;
     return { name, blob: fileBlob };

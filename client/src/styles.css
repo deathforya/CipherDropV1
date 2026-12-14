@@ -441,3 +441,49 @@ button:disabled { cursor: default; opacity: .52; }
 @media (prefers-reduced-motion: reduce) {
   .landing-intro, .connection-graphic, .connection-path i:nth-child(2) { animation: none !important; }
 }
+
+/* Liquid transfer: the actual byte count controls the leading edge.
+   Two translucent currents travel inside the filled part, never ahead of it. */
+.transfer-card-fill {
+  inset: 0 auto 0 0;
+  width: var(--water-level, 0%);
+  transform: none;
+  overflow: hidden;
+  background: linear-gradient(100deg, #9fc5ae55, #9dcbb47d);
+  transition: width .38s cubic-bezier(.18,.8,.28,1);
+}
+.transfer-card-fill::before, .transfer-card-fill::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: -90% -35% -90% -35%;
+  border-radius: 44%;
+  background: repeating-linear-gradient(115deg, transparent 0 26px, #ffffff38 34px, transparent 48px 70px);
+  opacity: 0;
+}
+.is-transferring .transfer-card-fill::before { opacity: .85; animation: liquid-current 1.45s linear infinite; }
+.is-transferring .transfer-card-fill::after {
+  opacity: .75;
+  inset: -80% -10% -80% -35%;
+  background: radial-gradient(ellipse at 100% 50%, #effff4b0 0%, #c5e7d271 14%, transparent 52%);
+  animation: liquid-pressure 1.15s ease-in-out infinite alternate;
+}
+@keyframes liquid-current { from { transform: translateX(-18%) rotate(-7deg); } to { transform: translateX(18%) rotate(7deg); } }
+@keyframes liquid-pressure { from { transform: translateX(-10%) scaleY(.72); } to { transform: translateX(5%) scaleY(1.18); } }
+.liquid-track { height: 8px; }
+.liquid-track > div { position: relative; overflow: hidden; border-radius: inherit; background: linear-gradient(90deg, #37785c, #75aa89); transition: width .38s cubic-bezier(.18,.8,.28,1); }
+.liquid-track > div::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(115deg, transparent 0 18px, #fff5 25px, transparent 33px 44px); animation: liquid-track-current 1s linear infinite; }
+@keyframes liquid-track-current { from { background-position: 0 0; } to { background-position: 88px 0; } }
+.route-stage { position: relative; isolation: isolate; min-height: 100svh; }
+.route-water { position: fixed; z-index: 5; inset: 0; overflow: hidden; pointer-events: none; animation: route-water-fade .8s ease-out both; }
+.route-water i { position: absolute; left: 50%; top: 43%; width: min(88vw, 720px); aspect-ratio: 1; border-radius: 43% 57% 51% 49%; border: 2px solid #7ab79a55; box-shadow: inset 0 0 28px #91c4ab33, 0 0 25px #9bcbb52b; background: conic-gradient(from 20deg, transparent 12%, #9dd1b638 26%, transparent 42%, #e5f7ee55 64%, transparent 85%); animation: route-water-spin .8s cubic-bezier(.16,.7,.25,1) both; }
+.route-water i:nth-child(2) { width: min(67vw, 530px); animation-delay: .035s; border-color: #b2d9c577; }
+.route-water i:nth-child(3) { width: min(48vw, 370px); animation-delay: .07s; border-color: #fff9; }
+.route-water-receive i { animation-name: route-water-spin-reverse; }
+@keyframes route-water-spin { from { transform: translate(-50%,-50%) rotate(-115deg) scale(.22); } to { transform: translate(-50%,-50%) rotate(120deg) scale(1.65); } }
+@keyframes route-water-spin-reverse { from { transform: translate(-50%,-50%) rotate(115deg) scale(.22); } to { transform: translate(-50%,-50%) rotate(-120deg) scale(1.65); } }
+@keyframes route-water-fade { 0% { opacity: 0; } 20% { opacity: .8; } 100% { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) {
+  .route-water { display: none; }
+  .transfer-card-fill::before, .transfer-card-fill::after, .liquid-track > div::after { animation: none !important; }
+}

@@ -757,7 +757,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
                   const finished = status === "completed" || pct >= 100;
                   return (
                     <div className={"sender-file-card transfer-file-card" + (active ? " is-transferring" : "")} key={fileKey(file)}>
-                      <div className="transfer-card-fill" style={{ transform: "scaleX(" + pct / 100 + ")" }} aria-hidden="true" />
+                      <div className="transfer-card-fill" style={{ "--water-level": pct + "%" }} aria-hidden="true" />
                       <div className="sender-file-icon" aria-hidden="true">{(file.name.includes(".") ? file.name.split(".").pop() : "FILE").toUpperCase().slice(0, 4)}</div>
                       <div className="sender-file-info">
                         <p className="sender-file-name">{file.name}</p>
@@ -853,7 +853,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
           {status === "transferring" && (
             <div className="sender-progress-modern">
-              <div className="sender-progress-track" role="progressbar" aria-label="Total transfer progress" aria-valuenow={progress}>
+              <div className="sender-progress-track liquid-track" role="progressbar" aria-label="Total transfer progress" aria-valuenow={progress}>
                 <div
                   className="sender-progress-fill-modern"
                   style={{ width: `${progress}%` }}
