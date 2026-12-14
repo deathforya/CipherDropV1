@@ -65,6 +65,9 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   const fallbackTimerRef = useRef(null);
   const attemptRef = useRef(0);
   const connectedOnceRef = useRef(false);
+  const recoveryCountRef = useRef(0);
+  const approvedRef = useRef(false);
+  const recoveryTimerRef = useRef(null);
 
   const updateStatus = useCallback((nextStatus) => {
     statusRef.current = nextStatus;
@@ -73,6 +76,9 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
   const cleanupConnections = useCallback((emitCleanup = true) => {
     cancelledRef.current = true;
+    clearTimeout(recoveryTimerRef.current);
+    recoveryCountRef.current=0;
+    approvedRef.current=false;
     receiverBytesRef.current = null;
     if (ackTimeoutRef.current) {
       clearTimeout(ackTimeoutRef.current);
@@ -149,7 +155,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       const remaining = Math.max(0, duration - elapsed);
       setTimeRemaining(remaining);
 
-      if (remaining === 0 && statusRef.current !== "transferring") {
+      if (remaining === 0 && !["transferring","reconnecting"].includes(statusRef.current)) {
         setError("Session expired! Please create a new secure link.");
         updateStatus("expired");
         cleanupConnections(true);
@@ -161,23 +167,24 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     return () => clearInterval(interval);
   }, [code, status, sessionCreatedAt, cleanupConnections, updateStatus]);
 
-  async function sendFile(channel, targetFile, maxMessageSize) {
+  async function sendFile(channel, targetFile, maxMessageSize, offsetBytes=0) {
+    const active=()=>!cancelledRef.current && dataChannelRef.current===channel && channel.readyState==="open";
     const totalBytes = targetFile.size;
     const frameSize = maxMessageSize > 0
       ? Math.min(MAX_DATA_CHANNEL_FRAME, maxMessageSize)
       : 16 * 1024;
     const chunkSize = frameSize - ENCRYPTED_FRAME_OVERHEAD;
     if (chunkSize < 1) throw new Error("This browser's data channel cannot send encrypted chunks.");
-    const totalChunks = Math.ceil(totalBytes / chunkSize);
+    const totalChunks = Math.ceil((totalBytes-offsetBytes) / chunkSize);
     const pool =
       workerPoolRef.current || (await createCryptoWorkerPool(aesKeyRef.current));
     workerPoolRef.current = pool;
 
     const windowSize = Math.max(2, pool.size * 2);
-    let sentBytes = 0;
+    let sentBytes = offsetBytes;
 
     const encryptSliceAt = async (chunkIdx) => {
-      const offset = chunkIdx * chunkSize;
+      const offset = offsetBytes + chunkIdx * chunkSize;
       const slice = targetFile.slice(offset, Math.min(offset + chunkSize, totalBytes));
       const buffer = await slice.arrayBuffer();
       const frame = await pool.encrypt(buffer);
@@ -194,20 +201,20 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       }
 
       for (let sendIdx = 0; sendIdx < totalChunks; sendIdx++) {
-        if (cancelledRef.current) return;
+        if (!active()) return;
 
         const { size, frame } = await inFlight.get(sendIdx);
         inFlight.delete(sendIdx);
 
-        if (nextReadIdx < totalChunks && !cancelledRef.current) {
+        if (nextReadIdx < totalChunks && active()) {
           inFlight.set(nextReadIdx, encryptSliceAt(nextReadIdx));
           nextReadIdx++;
         }
 
-        if (cancelledRef.current) return;
+        if (!active()) return;
         const waitStart = Date.now();
         while (receiverBytesRef.current !== null && sentBytes - receiverBytesRef.current >= 4 * 1024 * 1024) {
-          if (cancelledRef.current) return;
+          if (!active()) return;
           if (channel.readyState !== "open" || Date.now() - waitStart > 30000) throw new Error("Receiver storage is not keeping up.");
           await new Promise(resolve => setTimeout(resolve, 15));
         }
@@ -224,7 +231,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       inFlight.clear();
     }
 
-    if (cancelledRef.current) return;
+    if (!active()) return;
     const digest = await transferDigest(targetFile);
     if (cancelledRef.current || channel !== dataChannelRef.current) return;
 
@@ -259,19 +266,35 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     cleanupConnections(true);
   }
 
+  function recoverTransfer(sessionCode,targetFile,channel) {
+    if(cancelledRef.current || channel!==dataChannelRef.current || !approvedRef.current || statusRef.current!=="transferring")return false;
+    if(!socketRef.current?.connected || recoveryCountRef.current>=3)return false;
+    recoveryCountRef.current++;
+    updateStatus("reconnecting");
+    setTransferStats({speed:"",eta:""});
+    clearTimeout(ackTimeoutRef.current);clearTimeout(fallbackTimerRef.current);
+    connectedOnceRef.current=false;
+    // Monotonic attempt IDs distinguish obsolete ICE and channel events.
+    dataChannelRef.current=null;
+    channel.close();
+    recoveryTimerRef.current=setTimeout(()=>startWebRtcAttempt(sessionCode,targetFile),500);
+    return true;
+  }
+
   async function startWebRtcAttempt(sessionCode, targetFile) {
     if (cancelledRef.current || connectedOnceRef.current) return;
 
     clearTimeout(fallbackTimerRef.current);
     fallbackTimerRef.current = null;
     const attempt = ++attemptRef.current;
-    if (attempt > METERED_RELAY_ATTEMPT) {
+    const tier = ((attempt-1)%METERED_RELAY_ATTEMPT)+1;
+    if (attempt > METERED_RELAY_ATTEMPT*(recoveryCountRef.current+1)+1) {
       failConnection(sessionCode);
       return;
     }
 
     const socket = socketRef.current;
-    const config = CONNECTION_ATTEMPTS[attempt - 1];
+    const config = CONNECTION_ATTEMPTS[tier - 1];
     setConnectionMode(config ? "Connecting directly" : "Trying Metered relay");
     try {
       const iceServers = config?.iceServers ?? await getMeteredIceServers(socket, sessionCode);
@@ -324,6 +347,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
               connectedOnceRef.current &&
               statusRef.current !== "completed"
             ) {
+              if(recoverTransfer(sessionCode,targetFile,dataChannelRef.current))return;
               setError("Peer-to-peer connection lost during transfer.");
               updateStatus("error");
               cleanupConnections(true);
@@ -361,6 +385,11 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
           }
         });
 
+        if(approvedRef.current){
+          updateStatus("reconnecting");
+          ackTimeoutRef.current=setTimeout(()=>{if(statusRef.current==="reconnecting"){setError("Resume handshake timed out.");updateStatus("error");cleanupConnections(true);}},15000);
+          return;
+        }
         updateStatus("approval");
         try {
           const salt = password ? crypto.randomUUID() : "";
@@ -374,13 +403,16 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         }, 120000);
       };
 
-      const beginApprovedTransfer = () => {
-        if (statusRef.current !== "approval" || cancelledRef.current) return;
+      const beginApprovedTransfer = (offset=0) => {
+        if (!["approval","reconnecting"].includes(statusRef.current) || cancelledRef.current) return;
+        approvedRef.current=true;
+        receiverBytesRef.current=offset;
         clearTimeout(ackTimeoutRef.current);
         ackTimeoutRef.current = null;
         updateStatus("transferring");
-        sendFile(channel, targetFile, pc.sctp?.maxMessageSize).catch((err) => {
-          if (!cancelledRef.current && statusRef.current !== "completed") {
+        sendFile(channel, targetFile, pc.sctp?.maxMessageSize,offset).catch((err) => {
+          if (!cancelledRef.current && channel===dataChannelRef.current && statusRef.current !== "completed") {
+            if(recoverTransfer(sessionCode,targetFile,channel))return;
             setError(err.message || "Transfer failed");
             updateStatus("error");
             cleanupConnections(true);
@@ -392,6 +424,13 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         if (typeof event.data !== "string") return;
         try {
           const msg = JSON.parse(event.data);
+          if(msg.type==="resume" && approvedRef.current && statusRef.current==="reconnecting") {
+            const control=await openControl(aesKeyRef.current,msg.frames);
+            if(channel!==dataChannelRef.current || cancelledRef.current || statusRef.current!=="reconnecting")return;
+            if(!Number.isSafeInteger(control.offset)||control.offset<0||control.offset>targetFile.size)throw new Error("Invalid resume offset.");
+            const sample=transferSample(control.offset,targetFile.size,0);setSentBytes(sample.bytes);setProgress(sample.percent);
+            beginApprovedTransfer(control.offset);return;
+          }
           if (msg.type === "accept") {
             if (statusRef.current !== "approval" || approvalBusy) return;
             approvalBusy = true;
@@ -434,6 +473,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       channel.onerror = () => {
         if (attempt !== attemptRef.current) return;
         if (!cancelledRef.current && statusRef.current !== "completed" && connectedOnceRef.current) {
+          if(recoverTransfer(sessionCode,targetFile,channel))return;
           setError("DataChannel error during transfer.");
           updateStatus("error");
           cleanupConnections(true);
@@ -443,6 +483,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       channel.onclose = () => {
         if (attempt !== attemptRef.current) return;
         if (["transferring", "approval"].includes(statusRef.current) && !cancelledRef.current) {
+          if(recoverTransfer(sessionCode,targetFile,channel))return;
           setError("The connection closed before the receiver confirmed the file.");
           updateStatus("error");
           cleanupConnections(true);
@@ -908,6 +949,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
             </div>
           )}
 
+          {status === "reconnecting" && <div className="sender-status-pill" role="status">Reconnecting · {progress}% preserved…</div>}
           {status === "approval" && <div className="sender-status-pill" role="status">Waiting for receiver to accept…</div>}
           {status === "transferring" && (
             <div className="sender-progress-modern">

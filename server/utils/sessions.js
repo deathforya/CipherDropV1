@@ -4,6 +4,8 @@ const DEFAULT_SESSION_DURATION_MS = 3 * 60 * 1000; // 3 minutes
 const MAX_ACTIVE_SESSIONS = Number(process.env.MAX_ACTIVE_SESSIONS) || 1000;
 
 const sessions = new Map();
+const ACTIVE_SESSION_DURATION_MS=2*60*60*1000;
+function expiresAt(s){return s.pairedAt ? s.pairedAt+ACTIVE_SESSION_DURATION_MS : s.createdAt+getSessionDurationMs();}
 
 export function getSessionDurationMs() {
   const configured = Number(process.env.SESSION_DURATION_MS);
@@ -67,7 +69,7 @@ export function getSession(code) {
   const s = sessions.get(normalized);
   if (!s) return null;
 
-  if (Date.now() - s.createdAt > getSessionDurationMs()) {
+  if (Date.now() > expiresAt(s)) {
     sessions.delete(normalized);
     return null;
   }
@@ -82,11 +84,10 @@ export function deleteSession(code) {
 
 export function cleanupExpiredSessions() {
   const now = Date.now();
-  const duration = getSessionDurationMs();
   let removed = 0;
 
   for (const [code, s] of sessions.entries()) {
-    if (now - s.createdAt > duration) {
+    if (now > expiresAt(s)) {
       sessions.delete(code);
       removed++;
     }

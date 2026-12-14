@@ -208,6 +208,7 @@ export function createCipherDropServer() {
 
       // Only start key exchange & WebRTC once BOTH peers are in the room
       if (s.senderSocket && s.receiverSocket) {
+        s.pairedAt ||= Date.now();
         io.to(code).emit("session-ready", s.fileMeta);
       }
     });

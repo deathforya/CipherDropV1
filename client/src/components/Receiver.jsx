@@ -75,6 +75,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
   const finalizeTimerRef = useRef(null);
   const currentAttemptRef = useRef(0);
   const connectedOnceRef = useRef(false);
+  const approvedRef = useRef(false);
+  const recoveryTimerRef = useRef(null);
 
   const updateStatus = useCallback((nextStatus) => {
     statusRef.current = nextStatus;
@@ -83,6 +85,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
   const cleanupConnections = useCallback((emitCleanup = false) => {
     cancelledRef.current = true;
+    approvedRef.current=false;
+    clearTimeout(recoveryTimerRef.current);
     generationRef.current++;
     finalizingRef.current = false;
     offerPartsRef.current = [];
@@ -336,7 +340,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
       const rawData = event.data;
       if (typeof rawData === "string" && ["approval","receiving"].includes(statusRef.current)) {
         let control; try { control = JSON.parse(rawData); } catch {}
-        if (control?.type === "wrong-password") { updateStatus("approval"); setError("Incorrect transfer password."); return; }
+        if (control?.type === "wrong-password") { approvedRef.current=false; updateStatus("approval"); setError("Incorrect transfer password."); return; }
         if (control?.type === "offer-part" && statusRef.current === "approval") {
           const {index,total,frame} = control;
           if (!Number.isInteger(total) || total < 1 || total > 4 || !Number.isInteger(index) || index < 0 || index >= total) return;
@@ -445,10 +449,11 @@ export default function Receiver({ onBack, initialCode = "" }) {
   );
 
   async function setupPeerConnection(sessionCode, offerSdp, attempt, keysReady) {
-    const config = CONNECTION_ATTEMPTS[attempt - 1];
+    const tier=((attempt-1)%METERED_RELAY_ATTEMPT)+1;
+    const config = CONNECTION_ATTEMPTS[tier - 1];
     if (
       !Number.isInteger(attempt) || attempt <= currentAttemptRef.current ||
-      attempt > METERED_RELAY_ATTEMPT || connectedOnceRef.current
+      attempt > METERED_RELAY_ATTEMPT*4+1 || (connectedOnceRef.current && !approvedRef.current)
     ) return;
 
     const socket = socketRef.current;
@@ -463,13 +468,23 @@ export default function Receiver({ onBack, initialCode = "" }) {
       if (!aesKeyRef.current) throw new Error("Could not establish encryption keys.");
       if (!config && !iceServers.length) throw new Error(DIRECT_CONNECTION_ERROR);
 
+      if(approvedRef.current){
+        updateStatus("reconnecting");
+        // Wait for already accepted frames to finish, then discard any gap after the contiguous prefix.
+        await Promise.allSettled(Array.from(inFlightDecryptsRef.current));
+        if(socketRef.current!==socket || currentAttemptRef.current!==attempt || cancelledRef.current)return;
+        generationRef.current++;
+        reorderMapRef.current.clear();chunkQueueRef.current=[];
+        nextSeqRef.current=0;nextFlushSeqRef.current=0;finalizingRef.current=false;
+        await receiveStoreRef.current?.drain();
+      }
       dataChannelRef.current?.close();
       dataChannelRef.current = null;
       pcRef.current?.close();
 
       if (attempt > 1) setConnectionMode(config ? "Trying STUN" : "Trying Metered relay");
       const pc = createPeerConnection(
-        onMessage,
+        event=>{if(attempt===currentAttemptRef.current && event.target===dataChannelRef.current)onMessage(event);},
         ({ type, candidate, state, channel }) => {
           if (attempt !== currentAttemptRef.current || socketRef.current !== socket) return;
           if (type === "ice") {
@@ -480,6 +495,18 @@ export default function Receiver({ onBack, initialCode = "" }) {
           } else if (type === "channelOpen") {
             connectedOnceRef.current = true;
             dataChannelRef.current = channel;
+            if(approvedRef.current){
+              clearTimeout(recoveryTimerRef.current);
+              const offset=receivedBytesRef.current;
+              lastAckBytesRef.current=offset;
+              sampleRef.current={time:Date.now(),bytes:offset,speed:0};
+              setSpeedText("");setEtaText("");setError("");
+              sealControl(aesKeyRef.current,{offset}).then(frames=>{
+                if(channel!==dataChannelRef.current||cancelledRef.current)return;
+                updateStatus("receiving");channel.send(JSON.stringify({type:"resume",frames}));
+              }).catch(err=>{if(channel===dataChannelRef.current&&!cancelledRef.current){setError(err.message);updateStatus("error");cleanupConnections(false);}});
+              return;
+            }
             channel.send(JSON.stringify({ type: "received-bytes", bytes: 0 }));
             transferStartRef.current = Date.now();
             detectConnectionMode(pc).then((label) => {
@@ -490,6 +517,12 @@ export default function Receiver({ onBack, initialCode = "" }) {
             type === "channelClosed" || type === "channelError" ||
             (type === "state" && state === "failed")
           )) {
+            if(approvedRef.current && socketRef.current?.connected && !finalizingRef.current){
+              updateStatus("reconnecting");setSpeedText("");setEtaText("");
+              clearTimeout(recoveryTimerRef.current);
+              recoveryTimerRef.current=setTimeout(()=>{if(statusRef.current==="reconnecting"){setError("Could not resume transfer.");updateStatus("error");cleanupConnections(false);}},120000);
+              return;
+            }
             setError("The direct connection was lost during transfer.");
             updateStatus("error");
             cleanupConnections(false);
@@ -753,7 +786,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
         const proof = offer.salt ? await passwordProof(password, offer.salt) : "";
         const frames = await sealControl(aesKeyRef.current, {proof});
         if (cancelledRef.current || channel !== dataChannelRef.current) return;
-        setError(""); transferStartRef.current = Date.now(); updateStatus("receiving"); channel.send(JSON.stringify({type:"accept",frames}));
+        setError(""); approvedRef.current=true; transferStartRef.current = Date.now(); updateStatus("receiving"); channel.send(JSON.stringify({type:"accept",frames}));
       } catch(err) { setError(err.message); } finally { setApprovalBusy(false); }
     }
     else { channel.send(JSON.stringify({ type: "decline" })); updateStatus("declined"); setTimeout(() => { if (statusRef.current === "declined") cleanupConnections(false); }, 250); }
@@ -836,6 +869,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
           {status === "approval" && <div className="receiver-approval"><h2>Incoming transfer</h2><p>{receivedFileName} · {formatBytes(receivedFileSize)}</p>{offer ? <ul className="offer-files">{offer.files.map((f,i)=><li key={i}>{f.name}<small>{formatBytes(f.size)}</small></li>)}</ul> : <p>Loading encrypted file details…</p>}{offer?.salt && <label className="offer-password-label">Transfer password<input type="password" autoComplete="off" maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} /></label>}<p className="approval-note">Verify the safety code with the sender before accepting.</p><div className="approval-actions"><button className="sender-copy-btn" onClick={() => respondToOffer(false)}>Decline</button><button className="sender-primary-btn" disabled={!offer || approvalBusy || Boolean(offer?.salt && !password)} onClick={() => respondToOffer(true)}>Accept files</button></div></div>}
           {status === "declined" && <div className="sender-status-pill">Transfer declined.</div>}
+          {status === "reconnecting" && <div className="receiver-progress-section" role="status">Reconnecting · {progress}% preserved…</div>}
           {status === "receiving" && (
             <div className="receiver-progress-section">
               <div className="receiver-file-summary">
