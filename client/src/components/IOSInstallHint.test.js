@@ -1,13 +1,31 @@
-import {shouldShowInstallHint} from "./IOSInstallHint";
-const browser={matchMedia:()=>({matches:false})};
-const storage={getItem:()=>null};
-test("shows on iPhone and touch iPad only",()=>{
- expect(shouldShowInstallHint({userAgent:"iPhone"},browser,storage)).toBe(true);
- expect(shouldShowInstallHint({userAgent:"Macintosh",platform:"MacIntel",maxTouchPoints:5},browser,storage)).toBe(true);
- expect(shouldShowInstallHint({userAgent:"Android"},browser,storage)).toBe(false);
+import React from "react";
+import {act,fireEvent,render,screen} from "@testing-library/react";
+import IOSInstallHint,{shouldShowInstallHint} from "./IOSInstallHint";
+const browser={matchMedia:()=>({matches:false})},storage={getItem:()=>null};
+test("supports iPhone, touch iPad and Android, not desktop",()=>{
+ for(const nav of [{userAgent:"iPhone"},{userAgent:"Macintosh",platform:"MacIntel",maxTouchPoints:5},{userAgent:"Android"}])expect(shouldShowInstallHint(nav,browser,storage)).toBe(true);
+ expect(shouldShowInstallHint({userAgent:"Windows"},browser,storage)).toBe(false);
 });
-test("hides when installed or dismissed",()=>{
+test("hides installed or dismissed",()=>{
  expect(shouldShowInstallHint({userAgent:"iPhone",standalone:true},browser,storage)).toBe(false);
- expect(shouldShowInstallHint({userAgent:"iPhone"},{matchMedia:()=>({matches:true})},storage)).toBe(false);
+ expect(shouldShowInstallHint({userAgent:"Android"},{matchMedia:()=>({matches:true})},storage)).toBe(false);
  expect(shouldShowInstallHint({userAgent:"iPhone"},browser,{getItem:()=>"1"})).toBe(false);
+});
+test("Android button invokes native install prompt",async()=>{
+ const ua=jest.spyOn(window.navigator,"userAgent","get").mockReturnValue("Android");
+ jest.useFakeTimers();
+ try{
+ const event=new Event("beforeinstallprompt",{cancelable:true});
+ event.prompt=jest.fn(async()=>{});event.userChoice=Promise.resolve({outcome:"accepted"});
+ render(<IOSInstallHint/>);
+ act(()=>{window.dispatchEvent(event);jest.advanceTimersByTime(1000);});
+ await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Install App"}));});
+ expect(event.prompt).toHaveBeenCalledTimes(1);
+ expect(screen.queryByRole("button",{name:"Install App"})).toBeNull();
+ }finally{ua.mockRestore();jest.useRealTimers();}
+});
+test("iOS button opens manual steps",()=>{
+ const ua=jest.spyOn(window.navigator,"userAgent","get").mockReturnValue("iPhone");jest.useFakeTimers();
+ try{render(<IOSInstallHint/>);act(()=>jest.advanceTimersByTime(1000));fireEvent.click(screen.getByRole("button",{name:"Add to Home Screen"}));expect(screen.getByText("Tap Share (square with up arrow).")).toBeTruthy();}
+ finally{ua.mockRestore();jest.useRealTimers();}
 });

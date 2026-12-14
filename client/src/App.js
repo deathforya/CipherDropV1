@@ -93,7 +93,7 @@ export default function App() {
     <div className={"motion-stage" + (transition ? " motion-" + transition.phase + " motion-" + transition.target : "")}>
       <div className="utility-toggles"><button type="button" className="theme-toggle" aria-label={sound ? "Mute completion sound" : "Enable completion sound"} aria-pressed={sound} onClick={() => setSound(value => !value)}>{sound ? "♪" : "♫"}</button><button type="button" className="theme-toggle" aria-label={dark ? "Use light theme" : "Use dark theme"} onClick={() => setDark(value => !value)}>{dark ? "☀" : "☾"}</button></div>
       <div className="motion-page" inert={transition?.phase === "suck" ? true : undefined}>{content}</div>
-      {page === "landing" && !transition && <IOSInstallHint />}
+      <IOSInstallHint active={page === "landing" && !transition} />
       {transition && (
         <div className="motion-overlay" aria-hidden="true">
           <div className="motion-portal">
