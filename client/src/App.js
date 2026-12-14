@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import LandingPage from "./components/LandingPage";
+import IOSInstallHint from "./components/IOSInstallHint";
 import Sender from "./components/Sender";
 import Receiver from "./components/Receiver";
 import { wakeServer } from "./api/api";
@@ -92,6 +93,7 @@ export default function App() {
     <div className={"motion-stage" + (transition ? " motion-" + transition.phase + " motion-" + transition.target : "")}>
       <div className="utility-toggles"><button type="button" className="theme-toggle" aria-label={sound ? "Mute completion sound" : "Enable completion sound"} aria-pressed={sound} onClick={() => setSound(value => !value)}>{sound ? "♪" : "♫"}</button><button type="button" className="theme-toggle" aria-label={dark ? "Use light theme" : "Use dark theme"} onClick={() => setDark(value => !value)}>{dark ? "☀" : "☾"}</button></div>
       <div className="motion-page" inert={transition?.phase === "suck" ? true : undefined}>{content}</div>
+      {page === "landing" && !transition && <IOSInstallHint />}
       {transition && (
         <div className="motion-overlay" aria-hidden="true">
           <div className="motion-portal">
