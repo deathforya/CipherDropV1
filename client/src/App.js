@@ -20,6 +20,10 @@ function getInitialRoute() {
 export default function App() {
   const initial = getInitialRoute();
   const [page, setPage] = useState(initial.page);
+  const [sound, setSound] = useState(() => { try { return localStorage.getItem("cipherdrop-sound") === "on"; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem("cipherdrop-sound", sound ? "on" : "off"); } catch {} }, [sound]);
+  const [dark, setDark] = useState(() => { try { return localStorage.getItem("cipherdrop-theme") === "dark"; } catch { return false; } });
+  useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; try { localStorage.setItem("cipherdrop-theme", dark ? "dark" : "light"); } catch {} }, [dark]);
   const [transition, setTransition] = useState(null);
   const transitionTimer = useRef(null);
   const busy = useRef(false);
@@ -86,6 +90,7 @@ export default function App() {
 
   return (
     <div className={"motion-stage" + (transition ? " motion-" + transition.phase + " motion-" + transition.target : "")}>
+      <div className="utility-toggles"><button type="button" className="theme-toggle" aria-label={sound ? "Mute completion sound" : "Enable completion sound"} aria-pressed={sound} onClick={() => setSound(value => !value)}>{sound ? "♪" : "♫"}</button><button type="button" className="theme-toggle" aria-label={dark ? "Use light theme" : "Use dark theme"} onClick={() => setDark(value => !value)}>{dark ? "☀" : "☾"}</button></div>
       <div className="motion-page" inert={transition?.phase === "suck" ? true : undefined}>{content}</div>
       {transition && (
         <div className="motion-overlay" aria-hidden="true">

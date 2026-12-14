@@ -19,6 +19,7 @@ import {
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed } from "../utils/format";
 import Brand from "./Brand";
+import { playCompletion, downloadZip } from "./TransferExtras";
 import { BATCH_TYPE, unpackTransfer } from "../utils/batch";
 import { createReceiveStore } from "../utils/receiveStore";
 
@@ -30,6 +31,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
   const [receivedFileName, setReceivedFileName] = useState("");
   const [receivedFileSize, setReceivedFileSize] = useState(0);
   const [downloads, setDownloads] = useState([]);
+  const [zipBusy, setZipBusy] = useState(false);
   const [safetyCode, setSafetyCode] = useState("");
   const [connectionMode, setConnectionMode] = useState("");
   const [speedText, setSpeedText] = useState("");
@@ -250,6 +252,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     setProgress(100);
     setSpeedText("");
     updateStatus("completed");
+    playCompletion();
     finalizeTimerRef.current = setTimeout(() => {
       cleanupConnections(true);
     }, 1500);
@@ -280,7 +283,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
   // Dispatch chunks in parallel to worker pool while preserving sequence order
   const onMessage = useCallback(
     (event) => {
-      if (cancelledRef.current) return;
+      if (cancelledRef.current || statusRef.current !== "receiving") return;
       const rawData = event.data;
 
       if (rawData instanceof ArrayBuffer) {
@@ -413,8 +416,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
             detectConnectionMode(pc).then((label) => {
               if (socketRef.current === socket) setConnectionMode(label || "Connected");
             });
-            updateStatus("receiving");
-          } else if (statusRef.current === "receiving" && (
+            updateStatus("approval");
+          } else if (["receiving", "approval"].includes(statusRef.current) && (
             type === "channelClosed" || type === "channelError" ||
             (type === "state" && state === "failed")
           )) {
@@ -669,6 +672,16 @@ export default function Receiver({ onBack, initialCode = "" }) {
     setSpeedText("");
   };
 
+  const respondToOffer = (accept) => {
+    const channel = dataChannelRef.current;
+    if (statusRef.current !== "approval" || channel?.readyState !== "open") return;
+    if (accept) { transferStartRef.current = Date.now(); updateStatus("receiving"); channel.send(JSON.stringify({ type: "accept" })); }
+    else { channel.send(JSON.stringify({ type: "decline" })); updateStatus("declined"); setTimeout(() => { if (statusRef.current === "declined") cleanupConnections(false); }, 250); }
+  };
+  const saveAll = async () => {
+    setZipBusy(true);
+    try { await downloadZip(downloads); } catch (err) { setError("Could not create ZIP: " + err.message); } finally { setZipBusy(false); }
+  };
   const canEnterCode = status === "idle" || status === "error";
 
   return (
@@ -741,6 +754,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
             </div>
           )}
 
+          {status === "approval" && <div className="receiver-approval"><h2>Incoming transfer</h2><p>{receivedFileName} · {formatBytes(receivedFileSize)}</p><p className="approval-note">Verify the safety code with the sender before accepting.</p><div className="approval-actions"><button className="sender-copy-btn" onClick={() => respondToOffer(false)}>Decline</button><button className="sender-primary-btn" onClick={() => respondToOffer(true)}>Accept files</button></div></div>}
+          {status === "declined" && <div className="sender-status-pill">Transfer declined.</div>}
           {status === "receiving" && (
             <div className="receiver-progress-section">
               <div className="receiver-file-summary">
@@ -763,6 +778,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
           )}
           {status === "completed" && (
             <div className="transfer-queue receiver-downloads">
+              {downloads.length > 1 && <button className="receiver-primary-btn" disabled={zipBusy} onClick={saveAll}>{zipBusy ? "Preparing ZIP…" : "Download all as ZIP"}</button>}
               {downloads.map(item => (
                 <a key={item.url} className="sender-file-card transfer-download" href={item.url} download={item.name} aria-label={"Download " + item.name}>
                   <div className="sender-file-icon" aria-hidden="true">↓</div>

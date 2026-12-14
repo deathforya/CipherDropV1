@@ -20,6 +20,7 @@ import {
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed, formatDuration } from "../utils/format";
 import Brand from "./Brand";
+import { FilePreview, playCompletion } from "./TransferExtras";
 import TransferMotion from "./TransferMotion";
 import { createTransferPayload, fileKey, fileProgress, MAX_BATCH_FILES, MAX_TRANSFER_BYTES } from "../utils/batch";
 
@@ -376,6 +377,16 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
           }
         });
 
+        updateStatus("approval");
+        ackTimeoutRef.current = setTimeout(() => {
+          if (statusRef.current === "approval") { setError("Receiver approval timed out."); updateStatus("error"); cleanupConnections(true); }
+        }, 120000);
+      };
+
+      const beginApprovedTransfer = () => {
+        if (statusRef.current !== "approval" || cancelledRef.current) return;
+        clearTimeout(ackTimeoutRef.current);
+        ackTimeoutRef.current = null;
         updateStatus("transferring");
         sendFile(channel, targetFile, pc.sctp?.maxMessageSize).catch((err) => {
           if (!cancelledRef.current && statusRef.current !== "completed") {
@@ -390,10 +401,13 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         if (typeof event.data !== "string") return;
         try {
           const msg = JSON.parse(event.data);
+          if (msg.type === "accept") { beginApprovedTransfer(); return; }
+          if (msg.type === "decline" && statusRef.current === "approval") { setError("Receiver declined the transfer."); updateStatus("error"); cleanupConnections(true); return; }
           if (msg.type === "received-bytes" && Number.isSafeInteger(msg.bytes) && msg.bytes >= 0 && msg.bytes <= targetFile.size) {
             receiverBytesRef.current = Math.max(receiverBytesRef.current ?? 0, msg.bytes);
           }
-          if (msg.type === "ack") {
+          if (msg.type === "ack" && statusRef.current === "transferring") {
+            playCompletion();
             updateStatus("completed");
             setProgress(100);
             cleanupConnections(true);
@@ -414,7 +428,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
       channel.onclose = () => {
         if (attempt !== attemptRef.current) return;
-        if (statusRef.current === "transferring" && !cancelledRef.current) {
+        if (["transferring", "approval"].includes(statusRef.current) && !cancelledRef.current) {
           setError("The connection closed before the receiver confirmed the file.");
           updateStatus("error");
           cleanupConnections(true);
@@ -671,6 +685,9 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     selectFiles(e.dataTransfer.files);
   };
 
+  const shareInvite = async (url) => {
+    try { if (navigator.share) await navigator.share({ title: "CipherDrop", text: "Receive my files", url }); else await navigator.clipboard.writeText(url); } catch (err) { if (err.name !== "AbortError") setError("Could not share the invite link."); }
+  };
   const handleCopy = async (text, type) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -780,7 +797,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
                   return (
                     <div className={"sender-file-card transfer-file-card" + (active ? " is-transferring" : "")} key={fileKey(file)}>
                       <div className="transfer-card-fill" style={{ "--water-level": pct + "%" }} aria-hidden="true" />
-                      <div className="sender-file-icon" aria-hidden="true">{(file.name.includes(".") ? file.name.split(".").pop() : "FILE").toUpperCase().slice(0, 4)}</div>
+                      <FilePreview file={file} />
                       <div className="sender-file-info">
                         <p className="sender-file-name">{file.name}</p>
                         <p className="sender-file-size">{formatBytes(file.size)}{active && transferStats.speed ? " · " + transferStats.speed : ""}</p>
@@ -827,6 +844,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
                 >
                   {copiedType === "link" ? "Link copied" : "Copy invite link"}
                 </button>
+                {typeof navigator.share === "function" && <button type="button" className="sender-copy-btn" onClick={() => shareInvite(shareUrl)}>Share invite</button>}
               </div>
             </div>
           )}
@@ -873,6 +891,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
             </div>
           )}
 
+          {status === "approval" && <div className="sender-status-pill" role="status">Waiting for receiver to accept…</div>}
           {status === "transferring" && (
             <div className="sender-progress-modern">
               <TransferMotion mode="sending" files={files} activeIndex={activeIndex} progress={progress} />
