@@ -50,3 +50,9 @@ npm test
 cd client
 npm test -- --watchAll=false
 ```
+
+## Project collaborators
+
+<a href="https://github.com/harshrvaidya"><img src="https://github.com/harshrvaidya.png?size=80" width="64" height="64" alt="harshrvaidya"></a> <a href="https://github.com/Ritikguru41"><img src="https://github.com/Ritikguru41.png?size=80" width="64" height="64" alt="Ritikguru41"></a> <a href="https://github.com/satvik1205"><img src="https://github.com/satvik1205.png?size=80" width="64" height="64" alt="satvik1205"></a> <a href="https://github.com/yashdevcode04"><img src="https://github.com/yashdevcode04.png?size=80" width="64" height="64" alt="yashdevcode04"></a>
+
+[@harshrvaidya](https://github.com/harshrvaidya) · [@Ritikguru41](https://github.com/Ritikguru41) · [@satvik1205](https://github.com/satvik1205) · [@yashdevcode04](https://github.com/yashdevcode04)
