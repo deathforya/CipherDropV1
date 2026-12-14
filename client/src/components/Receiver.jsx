@@ -19,6 +19,7 @@ import {
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed } from "../utils/format";
 import Brand from "./Brand";
+import { BATCH_TYPE, unpackTransfer } from "../utils/batch";
 
 export default function Receiver({ onBack, initialCode = "" }) {
   const [code, setCode] = useState(initialCode);
@@ -27,7 +28,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
   const [error, setError] = useState("");
   const [receivedFileName, setReceivedFileName] = useState("");
   const [receivedFileSize, setReceivedFileSize] = useState(0);
-  const [downloadUrl, setDownloadUrl] = useState("");
+  const [downloads, setDownloads] = useState([]);
   const [safetyCode, setSafetyCode] = useState("");
   const [connectionMode, setConnectionMode] = useState("");
   const [speedText, setSpeedText] = useState("");
@@ -122,9 +123,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
   }, [cleanupConnections]);
 
   useEffect(() => {
-    if (downloadUrl) return () => URL.revokeObjectURL(downloadUrl);
-    return undefined;
-  }, [downloadUrl]);
+    return () => downloads.forEach(item => URL.revokeObjectURL(item.url));
+  }, [downloads]);
 
   const updateProgressUi = useCallback((bytesReceived, totalBytes) => {
     const now = Date.now();
@@ -189,7 +189,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
     [flushOrderedChunks]
   );
 
-  const finalizeDownload = useCallback(() => {
+  const finalizeDownload = useCallback(async () => {
+    const channel = dataChannelRef.current;
     const meta = fileMetaRef.current || {};
     if (receivedBytesRef.current !== meta.size) {
       setError("The file arrived incomplete. Ask the sender to retry.");
@@ -204,7 +205,17 @@ export default function Receiver({ onBack, initialCode = "" }) {
     // Free chunk references immediately to keep browser RAM low
     receivedChunksRef.current = [];
 
-    setDownloadUrl(URL.createObjectURL(blob));
+    try {
+      const files = await unpackTransfer(blob, meta);
+      if (cancelledRef.current || dataChannelRef.current !== channel) return;
+      setDownloads(files.map(file => ({ name: file.name, size: file.blob.size, url: URL.createObjectURL(file.blob) })));
+    } catch (err) {
+      if (cancelledRef.current || dataChannelRef.current !== channel) return;
+      setError("Could not read the received files: " + err.message);
+      updateStatus("error");
+      cleanupConnections(false);
+      return;
+    }
 
     // Send ACK so sender knows file arrived intact before closing channel/socket
     try {
@@ -430,7 +441,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
       updateStatus("checking");
       setError("");
       setProgress(0);
-      setDownloadUrl("");
+      setDownloads([]);
       setSafetyCode("");
       setConnectionMode("");
       setSpeedText("");
@@ -451,7 +462,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
       const meta = response.data.fileMeta;
       if (meta) {
         fileMetaRef.current = meta;
-        setReceivedFileName(meta.fileName || "unknown");
+        setReceivedFileName(meta.type === BATCH_TYPE ? "File batch" : meta.fileName || "unknown");
         setReceivedFileSize(meta.size || 0);
       }
 
@@ -509,7 +520,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
         clearTimeout(readyTimeoutId);
 
         fileMetaRef.current = fileMeta;
-        setReceivedFileName(fileMeta?.fileName || "unknown");
+        setReceivedFileName(fileMeta?.type === BATCH_TYPE ? "File batch" : fileMeta?.fileName || "unknown");
         setReceivedFileSize(fileMeta?.size || 0);
 
         try {
@@ -615,7 +626,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     setCode("");
     sessionCodeRef.current = "";
     setProgress(0);
-    setDownloadUrl("");
+    setDownloads([]);
     setError("");
     setReceivedFileName("");
     setReceivedFileSize(0);
@@ -643,7 +654,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
       <main className="receiver-page-main">
         <div className="receiver-page-inner">
-          <h1 className="receiver-heading">Receive a file</h1>
+          <h1 className="receiver-heading">Receive files</h1>
           {error && <div className="receiver-error-modern" role="alert">{error}</div>}
 
           {canEnterCode && (
@@ -704,18 +715,27 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
           {status === "completed" && (
             <div className="receiver-success-modern" role="status">
-              {receivedFileName} is ready.
+              {downloads.length === 1 ? downloads[0].name + " is ready." : downloads.length + " files are ready."}
             </div>
           )}
-          {status === "completed" && downloadUrl && (
-            <a className="receiver-primary-btn" href={downloadUrl} download={receivedFileName || "downloaded-file"}>
-              Download file
-            </a>
+          {status === "completed" && (
+            <div className="transfer-queue receiver-downloads">
+              {downloads.map(item => (
+                <a key={item.url} className="sender-file-card transfer-download" href={item.url} download={item.name} aria-label={"Download " + item.name}>
+                  <div className="sender-file-icon" aria-hidden="true">↓</div>
+                  <div className="sender-file-info">
+                    <p className="sender-file-name">{item.name}</p>
+                    <p className="sender-file-size">{formatBytes(item.size)}</p>
+                  </div>
+                  <span className="transfer-file-state">Download</span>
+                </a>
+              ))}
+            </div>
           )}
 
           {!canEnterCode && (
             <button onClick={handleCancel} className="receiver-secondary-btn-modern">
-              {status === "completed" ? "Receive another file" : "Cancel"}
+              {status === "completed" ? "Receive more files" : "Cancel"}
             </button>
           )}
         </div>

@@ -92,3 +92,25 @@ test("tries host candidates, retries with STUN, and requests Metered only for th
     global.RTCPeerConnection = originalPeerConnection;
   }
 });
+
+test("adds multiple selections, removes individual files and accepts re-selection", () => {
+  render(<Sender onBack={() => {}} />);
+  const input = screen.getByLabelText(/choose a file/i);
+  const a = new File(["a"], "a.txt");
+  const b = new File(["bb"], "b.txt");
+  const c = new File(["ccc"], "c.txt");
+  expect(input).toHaveAttribute("multiple");
+  fireEvent.change(input, { target: { files: [a, b] } });
+  fireEvent.change(input, { target: { files: [c, a] } });
+  expect(screen.getByText("a.txt")).toBeInTheDocument();
+  expect(screen.getByText("b.txt")).toBeInTheDocument();
+  expect(screen.getByText("c.txt")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Remove a.txt" }));
+  expect(screen.queryByText("a.txt")).not.toBeInTheDocument();
+  fireEvent.change(input, { target: { files: [a] } });
+  expect(screen.getByText("a.txt")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Remove a.txt" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove b.txt" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove c.txt" }));
+  expect(screen.queryByRole("button", { name: /create transfer code/i })).not.toBeInTheDocument();
+});

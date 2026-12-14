@@ -20,13 +20,15 @@ import {
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed, formatDuration } from "../utils/format";
 import Brand from "./Brand";
+import { createTransferPayload, fileKey, fileProgress, MAX_BATCH_FILES, MAX_TRANSFER_BYTES } from "../utils/batch";
 
-const MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB
 const DEFAULT_SESSION_DURATION = 3 * 60; // 3 minutes in seconds
 const MAX_DATA_CHANNEL_FRAME = 16 * 1024;
 
 export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
-  const [file, setFile] = useState(null);
+  const [files, setFiles] = useState([]);
+  const [sentBytes, setSentBytes] = useState(0);
+  const [headerBytes, setHeaderBytes] = useState(0);
   const [code, setCode] = useState(null);
   const [status, setStatus] = useState("idle");
   const [progress, setProgress] = useState(0);
@@ -208,6 +210,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
           const remainingBytes = totalBytes - sentBytes;
           const etaSec = bytesPerSec > 0 ? remainingBytes / bytesPerSec : 0;
 
+          setSentBytes(sentBytes);
           setProgress(pct);
           setTransferStats({
             speed: formatSpeed(bytesPerSec),
@@ -233,6 +236,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         totalChunks,
       })
     );
+    setSentBytes(totalBytes);
     setProgress(100);
     setTransferStats((prev) => ({ ...prev, eta: "" }));
 
@@ -430,8 +434,8 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   }
 
   async function startSession() {
-    if (!file) {
-      setError("Select a file first!");
+    if (!files.length) {
+      setError("Select at least one file first!");
       return;
     }
 
@@ -446,10 +450,13 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       setConnectionMode("");
       setTransferStats({ speed: "", eta: "" });
 
+      const { payload, headerBytes: batchHeaderBytes } = createTransferPayload(files);
+      setSentBytes(0);
+      setHeaderBytes(batchHeaderBytes);
       const response = await createSession({
-        fileName: file.name,
-        size: file.size,
-        type: file.type,
+        fileName: payload.name,
+        size: payload.size,
+        type: payload.type,
       });
 
       const { code: sessionCode, expiresInMs } = response.data;
@@ -506,7 +513,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
           workerPoolRef.current = pool;
           setSafetyCode(derivedCode);
           updateStatus("connected");
-          await setupWebRTC(sessionCode, file);
+          await setupWebRTC(sessionCode, payload);
         } catch (err) {
           if (socketRef.current !== socket) return;
           setError("Key exchange failed: " + err.message);
@@ -582,21 +589,39 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     }
   }
 
-  const selectFile = (selectedFile) => {
-    if (!selectedFile) return;
-    if (selectedFile.size > MAX_FILE_SIZE_BYTES) {
-      setError("File exceeds the 1 GB maximum transfer limit.");
+  const selectFiles = (selectedFiles) => {
+    if (status !== "idle" || !selectedFiles?.length) return;
+    const next = [...files];
+    const keys = new Set(next.map(fileKey));
+    for (const selected of Array.from(selectedFiles)) {
+      const key = fileKey(selected);
+      if (!keys.has(key)) {
+        next.push(selected);
+        keys.add(key);
+      }
+    }
+    if (next.length > MAX_BATCH_FILES || next.reduce((sum, item) => sum + item.size, 0) > MAX_TRANSFER_BYTES) {
+      setError("Choose up to 100 files and 1 GB total.");
       return;
     }
-    setFile(selectedFile);
+    setFiles(next);
     setError("");
     setProgress(0);
+    setSentBytes(0);
+    setHeaderBytes(0);
     setSafetyCode("");
     setTransferStats({ speed: "", eta: "" });
   };
 
   const handleFileSelect = (e) => {
-    selectFile(e.target.files?.[0]);
+    selectFiles(e.target.files);
+    e.target.value = "";
+  };
+
+  const removeFile = (key) => {
+    if (status !== "idle") return;
+    setFiles(previous => previous.filter(item => fileKey(item) !== key));
+    setError("");
   };
 
   const handleDragOver = (e) => {
@@ -612,7 +637,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     e.preventDefault();
     setIsDragging(false);
     if (status !== "idle") return;
-    selectFile(e.dataTransfer.files?.[0]);
+    selectFiles(e.dataTransfer.files);
   };
 
   const handleCopy = async (text, type) => {
@@ -628,7 +653,9 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   const handleCancel = () => {
     cleanupConnections(true);
     updateStatus("idle");
-    setFile(null);
+    setFiles([]);
+    setSentBytes(0);
+    setHeaderBytes(0);
     setCode(null);
     sessionCodeRef.current = null;
     setProgress(0);
@@ -643,6 +670,8 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   };
 
   const handleRetrySameFile = () => {
+    setSentBytes(0);
+    setHeaderBytes(0);
     cleanupConnections(true);
     updateStatus("idle");
     setCode(null);
@@ -655,6 +684,8 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     setTransferStats({ speed: "", eta: "" });
   };
 
+  const perFileProgress = fileProgress(files, sentBytes, headerBytes, status === "completed");
+  const activeIndex = perFileProgress.findIndex(value => value < 100);
   const shareUrl = code
     ? `${window.location.origin}/?code=${code}`
     : "";
@@ -676,8 +707,8 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
       <main className="sender-page-main">
         <div className="sender-page-inner">
-          <h1 className="sender-heading">Send a file</h1>
-          {status === "idle" && <p className="sender-subtitle">Choose a file, then share its transfer code.</p>}
+          <h1 className="sender-heading">Send files</h1>
+          {status === "idle" && <p className="sender-subtitle">Choose files, then share one transfer code.</p>}
           {status === "idle" && (
             <div
               onDragOver={handleDragOver}
@@ -691,33 +722,48 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 onChange={handleFileSelect}
                 className="sender-upload-input"
-                aria-label="Choose a file to send"
+                aria-label="Choose a file or multiple files to send"
               />
 
               <div className="sender-upload-content">
                 <div className="sender-upload-icon-circle" aria-hidden="true">↑</div>
-                <h2 className="sender-upload-title">Drop a file or browse</h2>
-                <p className="sender-upload-meta">Up to 1 GB</p>
+                <h2 className="sender-upload-title">Drop files or browse</h2>
+                <p className="sender-upload-meta">Up to 100 files · 1 GB total</p>
               </div>
             </div>
           )}
 
           {error && <div className="sender-error-modern" role="alert">{error}</div>}
 
-          {file && (
+          {files.length > 0 && (
             <div className="sender-file-section">
-              <div className="sender-file-card">
-                <div className="sender-file-icon">
-                  {(file.name.split(".").pop() || "FILE")
-                    .toUpperCase()
-                    .slice(0, 4)}
-                </div>
-                <div className="sender-file-info">
-                  <p className="sender-file-name">{file.name}</p>
-                  <p className="sender-file-size">{formatBytes(file.size)}</p>
-                </div>
+              <p className="transfer-queue-heading">{files.length} {files.length === 1 ? "file" : "files"} · {formatBytes(files.reduce((sum, item) => sum + item.size, 0))}</p>
+              <div className="transfer-queue">
+                {files.map((file, index) => {
+                  const pct = perFileProgress[index];
+                  const active = status === "transferring" && index === activeIndex;
+                  const finished = status === "completed" || pct >= 100;
+                  return (
+                    <div className={"sender-file-card transfer-file-card" + (active ? " is-transferring" : "")} key={fileKey(file)}>
+                      <div className="transfer-card-fill" style={{ transform: "scaleX(" + pct / 100 + ")" }} aria-hidden="true" />
+                      <div className="sender-file-icon" aria-hidden="true">{(file.name.includes(".") ? file.name.split(".").pop() : "FILE").toUpperCase().slice(0, 4)}</div>
+                      <div className="sender-file-info">
+                        <p className="sender-file-name">{file.name}</p>
+                        <p className="sender-file-size">{formatBytes(file.size)}{active && transferStats.speed ? " · " + transferStats.speed : ""}</p>
+                      </div>
+                      {status === "idle" ? (
+                        <button type="button" className="transfer-remove" onClick={() => removeFile(fileKey(file))} aria-label={"Remove " + file.name}>×</button>
+                      ) : (
+                        <span className="transfer-file-state" role="progressbar" aria-label={file.name + " progress"} aria-valuenow={Math.floor(pct)}>
+                          {finished ? (status === "completed" ? "✓ Sent" : "Sent") : active ? Math.floor(pct) + "%" : "Queued"}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               {status === "idle" && (
@@ -798,7 +844,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
           {status === "transferring" && (
             <div className="sender-progress-modern">
-              <div className="sender-progress-track" role="progressbar" aria-label="File sent" aria-valuenow={progress}>
+              <div className="sender-progress-track" role="progressbar" aria-label="Total transfer progress" aria-valuenow={progress}>
                 <div
                   className="sender-progress-fill-modern"
                   style={{ width: `${progress}%` }}
@@ -814,11 +860,11 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
           {status === "completed" && (
             <div className="sender-success-modern" role="status">
-              File sent and verified.
+              {files.length === 1 ? "File sent and verified." : "All files sent and verified."}
             </div>
           )}
 
-          {(status === "error" || status === "expired") && file && (
+          {(status === "error" || status === "expired") && files.length > 0 && (
             <button
               onClick={handleRetrySameFile}
               className="sender-primary-btn"
@@ -829,7 +875,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
           {status !== "idle" && (
             <button onClick={handleCancel} className="sender-secondary-btn">
-              {status === "completed" ? "Send another file" : "Cancel"}
+              {status === "completed" ? "Send more files" : "Cancel"}
             </button>
           )}
         </div>

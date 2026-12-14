@@ -401,3 +401,32 @@ button:disabled { cursor: default; opacity: .52; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+
+/* Quiet, paper-green motion; progress is driven by actual transmitted bytes. */
+.transfer-queue-heading { margin: 0 0 9px; font-size: .79rem; color: var(--muted); font-weight: 600; }
+.transfer-queue { display: grid; gap: 7px; }
+.transfer-file-card { position: relative; isolation: isolate; overflow: hidden; min-width: 0; transition: border-color .2s ease, background-color .2s ease; animation: transfer-enter .24s cubic-bezier(.2,.75,.3,1) both; }
+.transfer-card-fill { position: absolute; z-index: -1; inset: 0; transform-origin: left center; background: #b4d5b655; transition: transform .27s cubic-bezier(.2,.7,.3,1); pointer-events: none; }
+.transfer-file-card.is-transferring { border-color: #9dbda5; }
+.transfer-file-card .sender-file-info, .transfer-download .sender-file-info { flex: 1; }
+.transfer-file-state { flex: 0 0 auto; color: var(--green); font-size: .73rem; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.transfer-remove { flex: 0 0 auto; display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 1.3rem; line-height: 1; transition: background .18s ease, color .18s ease, transform .18s ease; }
+.transfer-remove:hover { background: #f4e6e2; color: var(--danger); }
+.transfer-remove:active { transform: scale(.91); }
+.receiver-downloads { margin-top: 12px; }
+.transfer-download { text-decoration: none; color: var(--ink); transition: background .2s ease, border-color .2s ease, transform .2s ease; animation: transfer-enter .24s cubic-bezier(.2,.75,.3,1) both; }
+.transfer-download:hover { background: var(--wash); border-color: #9dbda5; }
+.transfer-download:active { transform: scale(.99); }
+.sender-page-inner, .receiver-page-inner { animation: transfer-enter .32s cubic-bezier(.2,.75,.3,1) both; }
+.sender-code-box-modern, .sender-success-modern, .receiver-success-modern { animation: transfer-enter .25s cubic-bezier(.2,.75,.3,1) both; }
+.button, .sender-primary-btn, .receiver-primary-btn, .sender-copy-btn { transition: background-color .18s ease, border-color .18s ease, transform .18s ease; }
+.button:active, .sender-primary-btn:active:not(:disabled), .receiver-primary-btn:active:not(:disabled), .sender-copy-btn:active { transform: scale(.985); }
+.sender-upload-box { transition: background-color .2s ease, border-color .2s ease; }
+.sender-upload-icon-circle { transition: transform .22s cubic-bezier(.2,.75,.3,1); }
+.sender-upload-box-hover { border-color: var(--green); }
+.sender-upload-box-hover .sender-upload-icon-circle, .sender-upload-box:hover .sender-upload-icon-circle { transform: translateY(-3px); }
+.sender-progress-fill-modern, .receiver-progress-fill-modern { transition: width .25s cubic-bezier(.2,.7,.3,1); }
+@keyframes transfer-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .transfer-file-card, .transfer-download, .sender-page-inner, .receiver-page-inner, .sender-code-box-modern, .sender-success-modern, .receiver-success-modern { animation: none !important; }
+}
