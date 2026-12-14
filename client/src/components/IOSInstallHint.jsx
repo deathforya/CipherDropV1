@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from "react";
-const KEY="cipherdrop-install-dismissed-v2";
+const KEY="cipherdrop-install-dismissed-v3";
+const COOLDOWN=24*60*60*1000;
 export function mobilePlatform(nav){
  if(/iPhone|iPad|iPod/i.test(nav.userAgent||"")||(nav.platform==="MacIntel"&&nav.maxTouchPoints>1))return "ios";
  if(/Android/i.test(nav.userAgent||""))return "android";
@@ -7,7 +8,7 @@ export function mobilePlatform(nav){
 }
 export function shouldShowInstallHint(nav,win,storage){
  if(!mobilePlatform(nav)||nav.standalone===true||win.matchMedia?.("(display-mode: standalone)")?.matches)return false;
- try{return storage?.getItem(KEY)!=="1";}catch{return true;}
+ try{const until=Number(storage?.getItem(KEY));return !Number.isFinite(until)||Date.now()>=until;}catch{return true;}
 }
 export default function IOSInstallHint({active=true}){
  const [visible,setVisible]=useState(false);
@@ -25,7 +26,7 @@ export default function IOSInstallHint({active=true}){
   const timer=setTimeout(()=>setVisible(true),900);
   return()=>{clearTimeout(timer);window.removeEventListener("beforeinstallprompt",onPrompt);window.removeEventListener("appinstalled",onInstalled);};
  },[]);
- const dismiss=()=>{setVisible(false);try{localStorage.setItem(KEY,"1");}catch{}};
+ const dismiss=()=>{setVisible(false);setGuide(false);try{localStorage.setItem(KEY,String(Date.now()+COOLDOWN));}catch{}};
  const install=async()=>{
   if(platform==="ios"){
    setGuide(true);
