@@ -20,7 +20,7 @@ npm start
 
 Open http://localhost:3000. The signaling server defaults to http://localhost:5000.
 
-## Host on Render
+## Host on Render.
 
 Deploy the repository as a Node web service from the repository root. Express serves the React build, API, and Socket.IO on the same HTTPS origin.
 
