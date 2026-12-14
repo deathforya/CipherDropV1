@@ -20,12 +20,17 @@ import {
 import { formatBytes, formatSpeed } from "../utils/format";
 import Brand from "./Brand";
 import { transferDigest } from "../utils/integrity";
+import { sealControl, openControl, passwordProof } from "../utils/offer";
 import { playCompletion, downloadZip } from "./TransferExtras";
 import { BATCH_TYPE, unpackTransfer } from "../utils/batch";
 import { createReceiveStore } from "../utils/receiveStore";
 
 export default function Receiver({ onBack, initialCode = "" }) {
   const [code, setCode] = useState(initialCode);
+  const [offer, setOffer] = useState(null);
+  const [password, setPassword] = useState("");
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const offerPartsRef = useRef([]);
   const [status, setStatus] = useState("idle");
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
@@ -75,6 +80,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     cancelledRef.current = true;
     generationRef.current++;
     finalizingRef.current = false;
+    offerPartsRef.current = [];
     lastAckBytesRef.current = 0;
     if (finalizeTimerRef.current) {
       clearTimeout(finalizeTimerRef.current);
@@ -287,8 +293,28 @@ export default function Receiver({ onBack, initialCode = "" }) {
   // Dispatch chunks in parallel to worker pool while preserving sequence order
   const onMessage = useCallback(
     (event) => {
-      if (cancelledRef.current || statusRef.current !== "receiving") return;
+      if (cancelledRef.current) return;
       const rawData = event.data;
+      if (typeof rawData === "string" && ["approval","receiving"].includes(statusRef.current)) {
+        let control; try { control = JSON.parse(rawData); } catch {}
+        if (control?.type === "wrong-password") { updateStatus("approval"); setError("Incorrect transfer password."); return; }
+        if (control?.type === "offer-part" && statusRef.current === "approval") {
+          const {index,total,frame} = control;
+          if (!Number.isInteger(total) || total < 1 || total > 4 || !Number.isInteger(index) || index < 0 || index >= total) return;
+          offerPartsRef.current[index] = frame;
+          const parts = offerPartsRef.current;
+          if (Array.from({length:total},(_,i)=>parts[i]).every(Boolean)) {
+            const generation = generationRef.current;
+            openControl(aesKeyRef.current, parts.slice(0,total)).then(value=>{
+              if (cancelledRef.current || generation !== generationRef.current) return;
+              if (!Array.isArray(value.files) || !value.files.length || value.files.length > 100 || typeof value.salt !== "string" || value.files.some(f=>typeof f.name!=="string" || !Number.isSafeInteger(f.size) || f.size<0)) throw new Error("Invalid file preview.");
+              setOffer(value);
+            }).catch(err=>{if(generation===generationRef.current){setError(err.message);updateStatus("error");cleanupConnections(false);}});
+          }
+          return;
+        }
+      }
+      if (statusRef.current !== "receiving") return;
 
       if (rawData instanceof ArrayBuffer) {
         const seq = nextSeqRef.current++;
@@ -420,7 +446,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
             detectConnectionMode(pc).then((label) => {
               if (socketRef.current === socket) setConnectionMode(label || "Connected");
             });
-            updateStatus("approval");
+            setOffer(null); setPassword(""); updateStatus("approval");
           } else if (["receiving", "approval"].includes(statusRef.current) && (
             type === "channelClosed" || type === "channelError" ||
             (type === "state" && state === "failed")
@@ -676,10 +702,19 @@ export default function Receiver({ onBack, initialCode = "" }) {
     setSpeedText("");
   };
 
-  const respondToOffer = (accept) => {
+  const respondToOffer = async (accept) => {
     const channel = dataChannelRef.current;
     if (statusRef.current !== "approval" || channel?.readyState !== "open") return;
-    if (accept) { transferStartRef.current = Date.now(); updateStatus("receiving"); channel.send(JSON.stringify({ type: "accept" })); }
+    if (accept) {
+      if (!offer || approvalBusy || (offer.salt && !password)) return;
+      setApprovalBusy(true);
+      try {
+        const proof = offer.salt ? await passwordProof(password, offer.salt) : "";
+        const frames = await sealControl(aesKeyRef.current, {proof});
+        if (cancelledRef.current || channel !== dataChannelRef.current) return;
+        setError(""); transferStartRef.current = Date.now(); updateStatus("receiving"); channel.send(JSON.stringify({type:"accept",frames}));
+      } catch(err) { setError(err.message); } finally { setApprovalBusy(false); }
+    }
     else { channel.send(JSON.stringify({ type: "decline" })); updateStatus("declined"); setTimeout(() => { if (statusRef.current === "declined") cleanupConnections(false); }, 250); }
   };
   const saveAll = async () => {
@@ -758,7 +793,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
             </div>
           )}
 
-          {status === "approval" && <div className="receiver-approval"><h2>Incoming transfer</h2><p>{receivedFileName} · {formatBytes(receivedFileSize)}</p><p className="approval-note">Verify the safety code with the sender before accepting.</p><div className="approval-actions"><button className="sender-copy-btn" onClick={() => respondToOffer(false)}>Decline</button><button className="sender-primary-btn" onClick={() => respondToOffer(true)}>Accept files</button></div></div>}
+          {status === "approval" && <div className="receiver-approval"><h2>Incoming transfer</h2><p>{receivedFileName} · {formatBytes(receivedFileSize)}</p>{offer ? <ul className="offer-files">{offer.files.map((f,i)=><li key={i}>{f.name}<small>{formatBytes(f.size)}</small></li>)}</ul> : <p>Loading encrypted file details…</p>}{offer?.salt && <label className="offer-password-label">Transfer password<input type="password" autoComplete="off" maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} /></label>}<p className="approval-note">Verify the safety code with the sender before accepting.</p><div className="approval-actions"><button className="sender-copy-btn" onClick={() => respondToOffer(false)}>Decline</button><button className="sender-primary-btn" disabled={!offer || approvalBusy || Boolean(offer?.salt && !password)} onClick={() => respondToOffer(true)}>Accept files</button></div></div>}
           {status === "declined" && <div className="sender-status-pill">Transfer declined.</div>}
           {status === "receiving" && (
             <div className="receiver-progress-section">

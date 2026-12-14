@@ -21,6 +21,7 @@ import {
 import { formatBytes, formatSpeed, formatDuration } from "../utils/format";
 import Brand from "./Brand";
 import { transferDigest } from "../utils/integrity";
+import { sealControl, openControl, passwordProof } from "../utils/offer";
 import { FilePreview, playCompletion } from "./TransferExtras";
 import TransferMotion from "./TransferMotion";
 import { createTransferPayload, fileKey, fileProgress, MAX_BATCH_FILES, MAX_TRANSFER_BYTES } from "../utils/batch";
@@ -30,6 +31,7 @@ const MAX_DATA_CHANNEL_FRAME = 64 * 1024;
 
 export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   const [files, setFiles] = useState([]);
+  const [password, setPassword] = useState("");
   const [sentBytes, setSentBytes] = useState(0);
   const [headerBytes, setHeaderBytes] = useState(0);
   const [code, setCode] = useState(null);
@@ -362,7 +364,10 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
       channel.binaryType = "arraybuffer";
       dataChannelRef.current = channel;
 
-      channel.onopen = () => {
+      let offerProof = null;
+      let approvalBusy = false;
+      let approvalFailures = 0;
+      channel.onopen = async () => {
         if (attempt !== attemptRef.current || cancelledRef.current) return;
         if (fallbackTimerRef.current) {
           clearTimeout(fallbackTimerRef.current);
@@ -383,6 +388,13 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         });
 
         updateStatus("approval");
+        try {
+          const salt = password ? crypto.randomUUID() : "";
+          offerProof = password ? await passwordProof(password, salt) : null;
+          const frames = await sealControl(aesKeyRef.current, { salt, files: files.map(f => ({name:f.name,size:f.size,type:f.type})) });
+          if (cancelledRef.current || channel !== dataChannelRef.current) return;
+          for (let index=0; index<frames.length; index++) await sendWithBackpressure(channel, JSON.stringify({type:"offer-part",index,total:frames.length,frame:frames[index]}));
+        } catch (err) { setError(err.message); updateStatus("error"); cleanupConnections(true); return; }
         ackTimeoutRef.current = setTimeout(() => {
           if (statusRef.current === "approval") { setError("Receiver approval timed out."); updateStatus("error"); cleanupConnections(true); }
         }, 120000);
@@ -402,11 +414,25 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         });
       };
 
-      channel.onmessage = (event) => {
+      channel.onmessage = async (event) => {
         if (typeof event.data !== "string") return;
         try {
           const msg = JSON.parse(event.data);
-          if (msg.type === "accept") { beginApprovedTransfer(); return; }
+          if (msg.type === "accept") {
+            if (statusRef.current !== "approval" || approvalBusy) return;
+            approvalBusy = true;
+            try {
+              const response = await openControl(aesKeyRef.current, msg.frames);
+              if (cancelledRef.current || channel !== dataChannelRef.current) return;
+              if (offerProof && response.proof !== offerProof) {
+                if (++approvalFailures >= 5) { setError("Too many incorrect passwords."); updateStatus("error"); cleanupConnections(true); }
+                else channel.send(JSON.stringify({type:"wrong-password"}));
+                return;
+              }
+              beginApprovedTransfer();
+            } finally { approvalBusy = false; }
+            return;
+          }
           if (msg.type === "decline" && statusRef.current === "approval") { setError("Receiver declined the transfer."); updateStatus("error"); cleanupConnections(true); return; }
           if (msg.type === "received-bytes" && Number.isSafeInteger(msg.bytes) && msg.bytes >= 0 && msg.bytes <= targetFile.size) {
             receiverBytesRef.current = Math.max(receiverBytesRef.current ?? 0, msg.bytes);
@@ -820,9 +846,9 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
               </div>
 
               {status === "idle" && (
-                <button onClick={startSession} className="sender-primary-btn">
+                <><label className="offer-password-label">Optional transfer password<input type="password" autoComplete="new-password" maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Leave blank for no password" /></label><button onClick={startSession} className="sender-primary-btn">
                   Create transfer code
-                </button>
+                </button></>
               )}
             </div>
           )}
