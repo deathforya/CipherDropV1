@@ -37,7 +37,7 @@ export default function IOSInstallHint({active=true}){
   <img src="/logo192.png" alt="" width="38" height="38"/>
   <div className="ios-install-copy"><strong>Add CipherDrop</strong><span>Quick access from your Home Screen.</span>
    <button type="button" className="install-action" onClick={install} disabled={busy} aria-expanded={guide}>{busy?"Opening…":platform==="android"?"Install App":"Add to Home Screen"}</button>
-   {guide&&<ol className="install-steps">{platform==="ios"?<><li>Open this page in Safari.</li><li>Tap Share (square with up arrow).</li><li>Choose Add to Home Screen, then Add.</li></>:<><li>Open the browser menu (three dots).</li><li>Tap Install app or Add to Home screen.</li><li>Confirm the installation.</li></>}</ol>}
+   {guide&&<ol className="install-steps">{platform==="ios"?<><li>Tap Share (square with up arrow).</li><li>In Chrome, use the Share icon in the address bar or browser menu. In Safari, use Share in the toolbar or page menu.</li><li>Choose Add to Home Screen, then Add.</li></>:<><li>Open the browser menu (three dots).</li><li>Tap Install app or Add to Home screen.</li><li>Confirm the installation.</li></>}</ol>}
   </div><button type="button" onClick={dismiss} aria-label="Dismiss install hint">×</button>
  </aside>;
 }
