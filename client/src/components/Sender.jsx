@@ -856,10 +856,13 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
           {code && (status === "waiting" || status === "connected") && (
             <div className="sender-code-box-modern">
-              <p className="sender-code-label-modern">
-                Transfer code
-              </p>
-              <p className="sender-code-modern">{code}</p>
+              <div className="sender-code-pair">
+                <div className="sender-code-number">
+                  <p className="sender-code-label-modern">Transfer code</p>
+                  <p className="sender-code-modern">{code}</p>
+                </div>
+                <InviteQR url={shareUrl} />
+              </div>
 
               <div className="sender-copy-row">
                 <button
@@ -878,7 +881,6 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
                 </button>
                 {typeof navigator.share === "function" && <button type="button" className="sender-copy-btn" onClick={() => shareInvite(shareUrl)}>Share invite</button>}
               </div>
-              <InviteQR url={shareUrl} />
             </div>
           )}
 
