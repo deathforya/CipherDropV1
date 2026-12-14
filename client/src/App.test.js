@@ -20,11 +20,11 @@ describe("CipherDrop App", () => {
     render(<App />);
     expect(screen.getByRole("heading", { name: /send files directly/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /send a file/i }));
-    expect(screen.getByRole("heading", { name: /send a file/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /send files/i }));
+    expect(screen.getByRole("heading", { name: /send files/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /back/i }));
-    fireEvent.click(screen.getByRole("button", { name: /receive a file/i }));
+    fireEvent.click(screen.getByRole("button", { name: /receive files/i }));
     expect(screen.getByLabelText(/transfer code/i)).toBeInTheDocument();
   });
 

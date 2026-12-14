@@ -430,3 +430,14 @@ button:disabled { cursor: default; opacity: .52; }
 @media (prefers-reduced-motion: reduce) {
   .transfer-file-card, .transfer-download, .sender-page-inner, .receiver-page-inner, .sender-code-box-modern, .sender-success-modern, .receiver-success-modern { animation: none !important; }
 }
+
+.landing-intro { animation: transfer-enter .4s cubic-bezier(.2,.75,.3,1) both; }
+.connection-graphic { animation: transfer-enter .48s cubic-bezier(.2,.75,.3,1) both; }
+.connection-path i:nth-child(2) { animation: connection-pulse 3s ease-in-out infinite; }
+@keyframes connection-pulse {
+  0%, 100% { box-shadow: 0 0 0 8px #b3ebbb20, 0 0 26px #aeecb67d; }
+  50% { box-shadow: 0 0 0 12px #b3ebbb10, 0 0 30px #aeecb690; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-intro, .connection-graphic, .connection-path i:nth-child(2) { animation: none !important; }
+}

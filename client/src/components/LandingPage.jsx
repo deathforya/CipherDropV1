@@ -14,10 +14,10 @@ export default function LandingPage({ onGoSender, onGoReceiver }) {
 
           <div className="landing-actions">
             <button type="button" className="button button-primary" onClick={onGoSender}>
-              Send a file <span aria-hidden="true">↗</span>
+              Send files <span aria-hidden="true">↗</span>
             </button>
             <button type="button" className="button button-outline" onClick={onGoReceiver}>
-              Receive a file <span aria-hidden="true">↓</span>
+              Receive files <span aria-hidden="true">↓</span>
             </button>
           </div>
         </div>

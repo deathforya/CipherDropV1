@@ -168,6 +168,9 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     const startTime = Date.now();
     let sentBytes = 0;
     let lastUiUpdate = 0;
+    let lastSampleTime = startTime;
+    let lastSampleBytes = 0;
+    let smoothedSpeed = 0;
 
     const encryptSliceAt = async (chunkIdx) => {
       const offset = chunkIdx * chunkSize;
@@ -205,8 +208,14 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         if (now - lastUiUpdate >= 150 || sentBytes === totalBytes) {
           lastUiUpdate = now;
           const pct = totalBytes === 0 ? 100 : Math.min(100, Math.round((sentBytes / totalBytes) * 100));
-          const elapsedSec = (now - startTime) / 1000;
-          const bytesPerSec = elapsedSec > 0.2 ? sentBytes / elapsedSec : 0;
+          const sampleSeconds = (now - lastSampleTime) / 1000;
+          if (sampleSeconds >= 0.15 || (sentBytes === totalBytes && sampleSeconds > 0)) {
+            const sampleSpeed = (sentBytes - lastSampleBytes) / sampleSeconds;
+            smoothedSpeed = smoothedSpeed ? smoothedSpeed * 0.65 + sampleSpeed * 0.35 : sampleSpeed;
+            lastSampleTime = now;
+            lastSampleBytes = sentBytes;
+          }
+          const bytesPerSec = smoothedSpeed;
           const remainingBytes = totalBytes - sentBytes;
           const etaSec = bytesPerSec > 0 ? remainingBytes / bytesPerSec : 0;
 
@@ -758,7 +767,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
                         <button type="button" className="transfer-remove" onClick={() => removeFile(fileKey(file))} aria-label={"Remove " + file.name}>×</button>
                       ) : (
                         <span className="transfer-file-state" role="progressbar" aria-label={file.name + " progress"} aria-valuenow={Math.floor(pct)}>
-                          {finished ? (status === "completed" ? "✓ Sent" : "Sent") : active ? Math.floor(pct) + "%" : "Queued"}
+                          {finished ? (status === "completed" ? "✓ Sent" : "Sent") : active ? Math.floor(pct) + "%" : pct > 0 ? Math.floor(pct) + "%" : "Queued"}
                         </span>
                       )}
                     </div>
@@ -851,7 +860,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
                 />
               </div>
               <p className="sender-progress-text">
-                {progress}% Complete
+                {progress === 100 ? "Confirming delivery…" : progress + "% Complete"}
                 {transferStats.speed ? ` • ${transferStats.speed}` : ""}
                 {transferStats.eta ? ` • ~${transferStats.eta} left` : ""}
               </p>
