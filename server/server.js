@@ -1,5 +1,6 @@
 import "dotenv/config";
 import http from "http";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "url";
 import { Server } from "socket.io";
 import cors from "cors";
@@ -39,6 +40,22 @@ export function createCipherDropServer() {
   const resolveMeteredRelay = createMeteredRelayResolver();
 
   const app = express();
+  if (process.env.TRUST_PROXY_HOPS) app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS));
+  const limits = new Map();
+  function allow(key, max, windowMs = 60000) {
+    const now = Date.now();
+    let entry = limits.get(key);
+    if (!entry || entry.until <= now) {
+      if (!entry && limits.size >= 10000) return false;
+      entry = { count: 0, until: now + windowMs };
+      limits.set(key, entry);
+    }
+    return ++entry.count <= max;
+  }
+  const rateLimit = (scope, max) => (req, res, next) => {
+    if (allow(scope + ":" + req.ip, max)) return next();
+    res.set("Retry-After", "60").status(429).json({ ok: false, error: "Too many requests. Try again in a minute." });
+  };
   app.use(cors({ origin: corsOrigin }));
   app.use(express.json({ limit: "16kb" }));
 
@@ -72,14 +89,14 @@ export function createCipherDropServer() {
     return res.json({ iceServers: DEFAULT_STUN_SERVERS });
   });
 
-  app.post("/api/create-session", (req, res) => {
+  app.post("/api/create-session", rateLimit("create", 20), (req, res) => {
     const { fileName, size, type } = req.body || {};
 
     if (typeof fileName !== "string" || !fileName.trim()) {
       return res.status(400).json({ ok: false, error: "Valid fileName is required" });
     }
 
-    if (typeof size !== "number" || !Number.isFinite(size) || size < 0) {
+    if (!Number.isSafeInteger(size) || size < 0) {
       return res.status(400).json({ ok: false, error: "Valid file size is required" });
     }
 
@@ -98,7 +115,8 @@ export function createCipherDropServer() {
       type: typeof type === "string" ? type : "",
     };
 
-    const code = createSession(fileMeta);
+    const senderToken = randomBytes(32).toString("hex");
+    const code = createSession(fileMeta, senderToken);
     if (!code) {
       return res
         .status(503)
@@ -107,12 +125,13 @@ export function createCipherDropServer() {
 
     return res.json({
       code,
+      senderToken,
       fileMeta,
       expiresInMs: getSessionDurationMs(),
     });
   });
 
-  app.post("/api/check-session", (req, res) => {
+  app.post("/api/check-session", rateLimit("check", 30), (req, res) => {
     const { code } = req.body || {};
     const trimmed = typeof code === "string" ? code.trim() : "";
     if (!trimmed) {
@@ -144,7 +163,11 @@ export function createCipherDropServer() {
   });
 
   io.on("connection", (socket) => {
-    socket.on("join-session", ({ code: rawCode, role } = {}) => {
+    socket.on("join-session", ({ code: rawCode, role, senderToken } = {}) => {
+      if (!allow("join:" + socket.handshake.address, 60) || !allow("socket:" + socket.id, 15)) {
+        socket.emit("session-not-found");
+        return;
+      }
       const code = typeof rawCode === "string" ? rawCode.trim() : "";
       if (!code || (role !== "sender" && role !== "receiver")) {
         socket.emit("session-not-found");
@@ -157,13 +180,20 @@ export function createCipherDropServer() {
         return;
       }
 
+      if (socket.data.sessionCode && socket.data.sessionCode !== code) { socket.emit("session-full"); return; }
       if (role === "sender") {
+        if (typeof senderToken !== "string" || !(/^[a-f0-9]{64}$/).test(senderToken) || !s.senderToken || !timingSafeEqual(Buffer.from(senderToken, "utf8"), Buffer.from(s.senderToken, "utf8"))) {
+          socket.emit("session-not-found");
+          return;
+        }
+        if (s.receiverSocket === socket.id) return;
         if (s.senderSocket && s.senderSocket !== socket.id && io.sockets.sockets.get(s.senderSocket)) {
           socket.emit("session-full");
           return;
         }
         s.senderSocket = socket.id;
       } else {
+        if (s.senderSocket === socket.id || !s.senderSocket) { socket.emit("session-not-found"); return; }
         if (s.receiverSocket && s.receiverSocket !== socket.id && io.sockets.sockets.get(s.receiverSocket)) {
           socket.emit("session-full");
           return;
@@ -171,6 +201,7 @@ export function createCipherDropServer() {
         s.receiverSocket = socket.id;
       }
 
+      socket.data.sessionCode = code;
       socket.join(code);
 
       // Only start key exchange & WebRTC once BOTH peers are in the room
@@ -243,6 +274,8 @@ export function createCipherDropServer() {
 
   const cleanupInterval = setInterval(() => {
     cleanupExpiredSessions();
+    const now = Date.now();
+    for (const [key, entry] of limits) if (entry.until <= now) limits.delete(key);
   }, 30_000);
   cleanupInterval.unref();
 

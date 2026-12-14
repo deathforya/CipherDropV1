@@ -17,7 +17,7 @@ jest.mock("../utils/cryptoWorkerPool", () => ({
   createCryptoWorkerPool: async () => ({ terminate: jest.fn() }),
 }));
 
-test("tries host candidates, retries with STUN, and requests Metered only for the final offer", async () => {
+test("gathers direct candidates with STUN, then requests Metered fallback", async () => {
   const originalPeerConnection = global.RTCPeerConnection;
   const peers = [];
   global.RTCPeerConnection = class {
@@ -66,27 +66,16 @@ test("tries host candidates, retries with STUN, and requests Metered only for th
       await handlers["session-ready"]();
       await handlers["public-key"]({});
     });
-    expect(peers[0].config.iceServers).toEqual([]);
+    expect(peers[0].config.iceServers.every(({ urls }) => urls.startsWith("stun:"))).toBe(true);
     expect(signals().slice(0, 2).map(({ type }) => type)).toEqual(["offer", "ice"]);
-
-    for (const attempt of [2, 3, 4]) {
-      expect(requestRelay).not.toHaveBeenCalled();
-      await act(async () => {
-        peers[attempt - 2].connectionState = "failed";
-        peers[attempt - 2].onconnectionstatechange();
-      });
-      expect(signals().filter(({ type }) => type === "offer").at(-1).attempt).toBe(attempt);
-    }
-
-    for (const peer of peers.slice(1, 3)) {
-      expect(peer.config.iceServers.length).toBeGreaterThan(0);
-      expect(peer.config.iceServers.every(({ urls }) => urls.startsWith("stun:"))).toBe(true);
-    }
+    expect(requestRelay).not.toHaveBeenCalled();
+    await act(async () => {
+      peers[0].connectionState = "failed";
+      peers[0].onconnectionstatechange();
+    });
     expect(requestRelay).toHaveBeenCalledTimes(1);
     expect(requestRelay).toHaveBeenCalledWith("metered-ice-servers", "123456");
-    expect(peers[3].config.iceServers.some(({ urls }) => [].concat(urls).some(
-      (url) => url.startsWith("turns:")
-    ))).toBe(true);
+    expect(peers[1].config.iceServers.some(({ urls }) => [].concat(urls).some(url => url.startsWith("turns:")))).toBe(true);
   } finally {
     unmount();
     global.RTCPeerConnection = originalPeerConnection;

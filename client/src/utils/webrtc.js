@@ -4,9 +4,7 @@ const STUN_SERVERS = [
 ];
 
 export const CONNECTION_ATTEMPTS = [
-  { iceServers: [], timeoutMs: 2200 },
-  { iceServers: STUN_SERVERS, timeoutMs: 10000 },
-  { iceServers: STUN_SERVERS, timeoutMs: 18000 },
+  { iceServers: STUN_SERVERS, timeoutMs: 8500 },
 ];
 
 export const METERED_RELAY_ATTEMPT = CONNECTION_ATTEMPTS.length + 1;

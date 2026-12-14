@@ -37,7 +37,7 @@ export function sanitizeFileMeta(raw = {}) {
   return { fileName, size, type };
 }
 
-export function createSession(fileMeta) {
+export function createSession(fileMeta, senderToken = null) {
   cleanupExpiredSessions();
 
   if (sessions.size >= MAX_ACTIVE_SESSIONS) {
@@ -54,6 +54,7 @@ export function createSession(fileMeta) {
     senderSocket: null,
     receiverSocket: null,
     fileMeta: sanitizedMeta,
+    senderToken,
     createdAt: Date.now(),
   });
 

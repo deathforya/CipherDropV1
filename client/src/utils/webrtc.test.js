@@ -7,16 +7,15 @@ describe("direct WebRTC connection attempts", () => {
     global.RTCPeerConnection = originalPeerConnection;
   });
 
-  test("starts with host candidates and adds only STUN servers on retries", () => {
+  test("gathers local and STUN candidates in the first connection", () => {
     global.RTCPeerConnection = jest.fn(() => ({}));
     for (const { iceServers } of CONNECTION_ATTEMPTS) {
       createPeerConnection(() => {}, () => {}, iceServers);
     }
 
-    const [local, ...fallbacks] = global.RTCPeerConnection.mock.calls.map(([config]) => config.iceServers);
-    expect(local).toEqual([]);
-    expect(fallbacks).not.toHaveLength(0);
-    for (const servers of fallbacks) {
+    const attempts = global.RTCPeerConnection.mock.calls.map(([config]) => config.iceServers);
+    expect(attempts).toHaveLength(1);
+    for (const servers of attempts) {
       expect(servers.length).toBeGreaterThan(1);
       expect(servers.every(({ urls }) => urls.startsWith("stun:"))).toBe(true);
     }

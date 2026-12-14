@@ -24,7 +24,7 @@ import TransferMotion from "./TransferMotion";
 import { createTransferPayload, fileKey, fileProgress, MAX_BATCH_FILES, MAX_TRANSFER_BYTES } from "../utils/batch";
 
 const DEFAULT_SESSION_DURATION = 3 * 60; // 3 minutes in seconds
-const MAX_DATA_CHANNEL_FRAME = 16 * 1024;
+const MAX_DATA_CHANNEL_FRAME = 64 * 1024;
 
 export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   const [files, setFiles] = useState([]);
@@ -41,6 +41,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
   const [copiedType, setCopiedType] = useState("");
   const [isDragging, setIsDragging] = useState(false);
 
+  const receiverBytesRef = useRef(null);
   const statusRef = useRef("idle");
   const socketRef = useRef(null);
   const pcRef = useRef(null);
@@ -66,6 +67,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
   const cleanupConnections = useCallback((emitCleanup = true) => {
     cancelledRef.current = true;
+    receiverBytesRef.current = null;
     if (ackTimeoutRef.current) {
       clearTimeout(ackTimeoutRef.current);
       ackTimeoutRef.current = null;
@@ -157,7 +159,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     const totalBytes = targetFile.size;
     const frameSize = maxMessageSize > 0
       ? Math.min(MAX_DATA_CHANNEL_FRAME, maxMessageSize)
-      : MAX_DATA_CHANNEL_FRAME;
+      : 16 * 1024;
     const chunkSize = frameSize - ENCRYPTED_FRAME_OVERHEAD;
     if (chunkSize < 1) throw new Error("This browser's data channel cannot send encrypted chunks.");
     const totalChunks = Math.ceil(totalBytes / chunkSize);
@@ -202,6 +204,12 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         }
 
         if (cancelledRef.current) return;
+        const waitStart = Date.now();
+        while (receiverBytesRef.current !== null && sentBytes - receiverBytesRef.current >= 4 * 1024 * 1024) {
+          if (cancelledRef.current) return;
+          if (channel.readyState !== "open" || Date.now() - waitStart > 30000) throw new Error("Receiver storage is not keeping up.");
+          await new Promise(resolve => setTimeout(resolve, 15));
+        }
         await sendWithBackpressure(channel, frame);
 
         sentBytes += size;
@@ -382,6 +390,9 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         if (typeof event.data !== "string") return;
         try {
           const msg = JSON.parse(event.data);
+          if (msg.type === "received-bytes" && Number.isSafeInteger(msg.bytes) && msg.bytes >= 0 && msg.bytes <= targetFile.size) {
+            receiverBytesRef.current = Math.max(receiverBytesRef.current ?? 0, msg.bytes);
+          }
           if (msg.type === "ack") {
             updateStatus("completed");
             setProgress(100);
@@ -469,7 +480,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         type: payload.type,
       });
 
-      const { code: sessionCode, expiresInMs } = response.data;
+      const { code: sessionCode, expiresInMs, senderToken } = response.data;
       if (expiresInMs) {
         sessionDurationRef.current = Math.floor(expiresInMs / 1000);
       }
@@ -588,7 +599,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         }
       });
 
-      socket.emit("join-session", { code: sessionCode, role: "sender" });
+      socket.emit("join-session", { code: sessionCode, role: "sender", ...(senderToken ? { senderToken } : {}) });
     } catch (err) {
       const msg =
         err.response?.data?.error ||

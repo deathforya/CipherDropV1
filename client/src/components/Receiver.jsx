@@ -20,6 +20,7 @@ import {
 import { formatBytes, formatSpeed } from "../utils/format";
 import Brand from "./Brand";
 import { BATCH_TYPE, unpackTransfer } from "../utils/batch";
+import { createReceiveStore } from "../utils/receiveStore";
 
 export default function Receiver({ onBack, initialCode = "" }) {
   const [code, setCode] = useState(initialCode);
@@ -43,7 +44,11 @@ export default function Receiver({ onBack, initialCode = "" }) {
   const cancelledRef = useRef(false);
   const sessionCodeRef = useRef("");
 
-  const receivedChunksRef = useRef([]);
+  const receiveStoreRef = useRef(null);
+  const retainedStoreRef = useRef(null);
+  const generationRef = useRef(0);
+  const finalizingRef = useRef(false);
+  const lastAckBytesRef = useRef(0);
   const receivedBytesRef = useRef(0);
   const chunkQueueRef = useRef([]);
   const iceQueueRef = useRef([]);
@@ -65,6 +70,9 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
   const cleanupConnections = useCallback((emitCleanup = false) => {
     cancelledRef.current = true;
+    generationRef.current++;
+    finalizingRef.current = false;
+    lastAckBytesRef.current = 0;
     if (finalizeTimerRef.current) {
       clearTimeout(finalizeTimerRef.current);
       finalizeTimerRef.current = null;
@@ -104,7 +112,9 @@ export default function Receiver({ onBack, initialCode = "" }) {
     }
     aesKeyRef.current = null;
     remoteDescSetRef.current = false;
-    receivedChunksRef.current = [];
+    const store = receiveStoreRef.current;
+    receiveStoreRef.current = null;
+    if (store) store.dispose().catch(() => {});
     receivedBytesRef.current = 0;
     chunkQueueRef.current = [];
     iceQueueRef.current = [];
@@ -119,6 +129,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
   useEffect(() => {
     return () => {
       cleanupConnections(false);
+      retainedStoreRef.current?.dispose().catch(() => {});
+      retainedStoreRef.current = null;
     };
   }, [cleanupConnections]);
 
@@ -152,7 +164,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
       map.delete(nextFlushSeqRef.current);
       nextFlushSeqRef.current++;
 
-      receivedChunksRef.current.push(decrypted);
+      if (!receiveStoreRef.current) throw new Error("Receive storage is not ready.");
+      receiveStoreRef.current.append(decrypted);
       receivedBytesRef.current += decrypted.byteLength;
     }
 
@@ -168,6 +181,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     async (seq, payload) => {
       if (cancelledRef.current) return;
 
+      const generation = generationRef.current;
       const pool = workerPoolRef.current;
       let decrypted;
       if (payload instanceof ArrayBuffer) {
@@ -182,9 +196,18 @@ export default function Receiver({ onBack, initialCode = "" }) {
         );
       }
 
-      if (cancelledRef.current) return;
+      if (cancelledRef.current || generation !== generationRef.current) return;
       reorderMapRef.current.set(seq, decrypted);
       flushOrderedChunks();
+      const drainedBytes = receivedBytesRef.current;
+      await receiveStoreRef.current?.drain();
+      if (!cancelledRef.current && generation === generationRef.current && drainedBytes - lastAckBytesRef.current >= 256 * 1024) {
+        const channel = dataChannelRef.current;
+        if (channel?.readyState === "open") {
+          lastAckBytesRef.current = drainedBytes;
+          channel.send(JSON.stringify({ type: "received-bytes", bytes: lastAckBytesRef.current }));
+        }
+      }
     },
     [flushOrderedChunks]
   );
@@ -198,16 +221,14 @@ export default function Receiver({ onBack, initialCode = "" }) {
       cleanupConnections(false);
       return;
     }
-    const blob = new Blob(receivedChunksRef.current, {
-      type: meta.type || "application/octet-stream",
-    });
-
-    // Free chunk references immediately to keep browser RAM low
-    receivedChunksRef.current = [];
-
+    const store = receiveStoreRef.current;
     try {
+      if (!store) throw new Error("Receive storage is unavailable.");
+      const blob = await store.finish(meta.type || "application/octet-stream");
       const files = await unpackTransfer(blob, meta);
       if (cancelledRef.current || dataChannelRef.current !== channel) return;
+      retainedStoreRef.current = store;
+      receiveStoreRef.current = null;
       setDownloads(files.map(file => ({ name: file.name, size: file.blob.size, url: URL.createObjectURL(file.blob) })));
     } catch (err) {
       if (cancelledRef.current || dataChannelRef.current !== channel) return;
@@ -320,9 +341,10 @@ export default function Receiver({ onBack, initialCode = "" }) {
         }
 
         if (msg.type === "done" || msg.done) {
+          if (finalizingRef.current) return;
+          finalizingRef.current = true;
           Promise.all(Array.from(inFlightDecryptsRef.current)).then(() => {
             if (!cancelledRef.current && statusRef.current !== "error") {
-              flushOrderedChunks();
               finalizeDownload();
             }
           });
@@ -341,7 +363,6 @@ export default function Receiver({ onBack, initialCode = "" }) {
       cleanupConnections,
       dispatchDecryptTask,
       finalizeDownload,
-      flushOrderedChunks,
       processEncryptedPayload,
       updateStatus,
     ]
@@ -383,6 +404,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
           } else if (type === "channelOpen") {
             connectedOnceRef.current = true;
             dataChannelRef.current = channel;
+            channel.send(JSON.stringify({ type: "received-bytes", bytes: 0 }));
             transferStartRef.current = Date.now();
             detectConnectionMode(pc).then((label) => {
               if (socketRef.current === socket) setConnectionMode(label || "Connected");
@@ -441,6 +463,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
       updateStatus("checking");
       setError("");
       setProgress(0);
+      retainedStoreRef.current?.dispose().catch(() => {});
+      retainedStoreRef.current = null;
       setDownloads([]);
       setSafetyCode("");
       setConnectionMode("");
@@ -524,7 +548,11 @@ export default function Receiver({ onBack, initialCode = "" }) {
         setReceivedFileSize(fileMeta?.size || 0);
 
         try {
-          localKeys = generateECDHKeyPair();
+          localKeys = Promise.all([generateECDHKeyPair(), createReceiveStore(fileMeta?.size || 0)]).then(async ([keys, store]) => {
+            if (socketRef.current !== socket) { await store.dispose(); throw new Error("Session closed."); }
+            receiveStoreRef.current = store;
+            return keys;
+          });
           const { publicJwk } = await localKeys;
           if (socketRef.current === socket) {
             socket.emit("public-key", { code: cleanCode, publicKey: publicJwk });
@@ -626,6 +654,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
     setCode("");
     sessionCodeRef.current = "";
     setProgress(0);
+    retainedStoreRef.current?.dispose().catch(() => {});
+    retainedStoreRef.current = null;
     setDownloads([]);
     setError("");
     setReceivedFileName("");

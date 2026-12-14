@@ -105,6 +105,7 @@ describe("signaling HTTP API", () => {
     assert.equal(createRes.status, 200);
     const created = await createRes.json();
     assert.match(created.code, /^\d{6}$/);
+    assert.match(created.senderToken, /^[a-f0-9]{64}$/);
 
     const checkRes = await fetch(`${baseUrl}/api/check-session`, {
       method: "POST",
@@ -113,6 +114,7 @@ describe("signaling HTTP API", () => {
     });
     const checked = await checkRes.json();
     assert.equal(checked.ok, true);
+    assert.equal(checked.senderToken, undefined);
     assert.equal(checked.fileMeta.fileName, "demo.zip");
   });
 });
