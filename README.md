@@ -1,6 +1,6 @@
 # CipherDrop
 
-Peer-to-peer encrypted file sharing built with React, Express, Socket.IO signaling, WebRTC DataChannels, and Web Crypto (ECDH P-256 + AES-256-GCM).
+Peer-to-peer encrypted file sharing built with React, Express, Socket.IO signaling, WebRTC DataChannels, and Web Crypto (ECDH P-256 + AES-256-GCM)
 
 ## Run locally
 
