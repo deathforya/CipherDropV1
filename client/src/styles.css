@@ -530,3 +530,22 @@ button:disabled { cursor: default; opacity: .52; }
   .motion-overlay { display:none; }
   .motion-page, .transfer-motion *, .transfer-card-fill::before, .transfer-card-fill::after, .liquid-track > div::after { animation:none !important; }
 }
+
+/* Six-digit code: native editable input with individually animated visual digits. */
+.receiver-code-field { position: relative; border: 1px solid #aabbb0; border-radius: 11px; padding: 7px; background: var(--surface); transition: border-color .22s ease, box-shadow .22s ease; }
+.receiver-code-field:focus-within { border-color: #42825e; box-shadow: 0 0 0 3px #9bc7a633; }
+.receiver-code-digits { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: clamp(3px,1.5vw,8px); pointer-events: none; }
+.receiver-digit-slot { position: relative; display: grid; place-items: center; min-width: 0; height: clamp(42px,12vw,54px); border: 1px solid #e2e9df; border-radius: 7px; background: var(--paper); color: var(--ink); font-size: clamp(1.25rem,5vw,1.65rem); font-weight: 650; font-variant-numeric: tabular-nums; transition: background .2s ease,border-color .2s ease; }
+.receiver-digit-slot.is-filled { background: #edf4ea; border-color: #b9d1bf; }
+.receiver-code-field:focus-within .receiver-digit-slot.is-next { border-color: #75a788; background: #f3f8f0; }
+.receiver-digit-placeholder { color: #a6b6aa; font-weight: 400; }
+.receiver-digit-pop { display: block; transform-origin: center bottom; animation: receiver-digit-pop .32s cubic-bezier(.18,.85,.3,1.35) both; }
+.receiver-digit-slot.is-filled::after { content: ""; position:absolute; inset: -1px; border:1px solid #8fbca1; border-radius:inherit; pointer-events:none; animation: receiver-digit-ripple .4s ease-out both; }
+.receiver-code-field.is-complete { border-color: #6e9f7c; animation: receiver-code-complete .38s ease-out both; }
+.receiver-code-native { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:text; font-size:16px; }
+.receiver-code-native:focus-visible { outline:none; }
+@keyframes receiver-digit-pop { 0% { opacity:0; transform:translateY(9px) scale(.55); } 65% { opacity:1; transform:translateY(-2px) scale(1.13); } 100% { opacity:1; transform:translateY(0) scale(1); } }
+@keyframes receiver-digit-ripple { from { opacity:.8; transform:scale(.9); } to { opacity:0; transform:scale(1.13); } }
+@keyframes receiver-code-complete { 0%,100% { box-shadow:0 0 0 0 #91bda455; } 50% { box-shadow:0 0 0 5px #91bda433; } }
+@media (prefers-reduced-motion: reduce) { .receiver-digit-pop, .receiver-digit-slot::after, .receiver-code-field.is-complete { animation:none !important; } }
+@media (forced-colors: active) { .receiver-code-digits { visibility:hidden; } .receiver-code-native { opacity:1; } }

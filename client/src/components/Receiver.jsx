@@ -666,16 +666,25 @@ export default function Receiver({ onBack, initialCode = "" }) {
                 <label className="receiver-code-label" htmlFor="session-code-input">
                   Transfer code
                 </label>
-                <input
-                  id="session-code-input"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={code}
-                  onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                  placeholder="000000"
-                  className="receiver-code-input"
-                />
+                <div className={"receiver-code-field" + (code.length === 6 ? " is-complete" : "")}>
+                  <div className="receiver-code-digits" aria-hidden="true">
+                    {Array.from({ length: 6 }, (_, index) => (
+                      <span className={"receiver-digit-slot" + (code[index] ? " is-filled" : "") + (index === code.length ? " is-next" : "")} key={index}>
+                        {code[index] ? <span className="receiver-digit-pop" key={code[index]}>{code[index]}</span> : <span className="receiver-digit-placeholder">–</span>}
+                      </span>
+                    ))}
+                  </div>
+                  <input
+                    id="session-code-input"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={code}
+                    onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                    className="receiver-code-input receiver-code-native"
+                  />
+                </div>
               </div>
               <button type="submit" disabled={code.length !== 6} className="receiver-primary-btn">
                 Receive file

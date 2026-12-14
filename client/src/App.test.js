@@ -39,5 +39,12 @@ describe("CipherDrop App", () => {
     render(<App />);
     const input = screen.getByLabelText(/transfer code/i);
     expect(input.value).toBe("123456");
+    expect(document.querySelectorAll(".receiver-digit-pop")).toHaveLength(6);
+    fireEvent.change(input, { target: { value: "12345" } });
+    expect(document.querySelectorAll(".receiver-digit-pop")).toHaveLength(5);
+    expect(screen.getByRole("button", { name: /receive file/i })).toBeDisabled();
+    fireEvent.change(input, { target: { value: "123459" } });
+    expect(document.querySelectorAll(".receiver-digit-pop")).toHaveLength(6);
+    expect(screen.getByRole("button", { name: /receive file/i })).toBeEnabled();
   });
 });
