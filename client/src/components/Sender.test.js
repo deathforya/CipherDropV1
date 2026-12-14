@@ -1,4 +1,7 @@
 import "@testing-library/jest-dom";
+import { TextEncoder, TextDecoder } from "util";
+if (!global.TextEncoder) global.TextEncoder = TextEncoder;
+if (!global.TextDecoder) global.TextDecoder = TextDecoder;
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import io from "socket.io-client";
 import Sender from "./Sender";
@@ -6,7 +9,7 @@ import Sender from "./Sender";
 jest.mock("socket.io-client", () => ({ __esModule: true, default: jest.fn() }));
 jest.mock("../api/api", () => ({
   API_URL: "",
-  createSession: async () => ({ data: { code: "123456" } }),
+  createSession: async () => ({ data: { code: "123456", senderToken: "a".repeat(64) } }),
 }));
 jest.mock("../utils/crypto", () => ({
   generateECDHKeyPair: async () => ({ keyPair: { privateKey: {} }, publicJwk: {} }),
@@ -61,6 +64,7 @@ test("gathers direct candidates with STUN, then requests Metered fallback", asyn
     await waitFor(() => expect(socket.emit).toHaveBeenCalledWith("join-session", {
       code: "123456",
       role: "sender",
+      senderToken: "a".repeat(64),
     }));
     await act(async () => {
       await handlers["session-ready"]();

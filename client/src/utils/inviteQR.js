@@ -7,7 +7,7 @@ export function inviteQR(text) {
  const data=[];for(let i=0;i<bits.length;i+=8)data.push(bits.slice(i,i+8).reduce((a,b)=>a*2+b,0));
  for(let i=0;data.length<108;i++)data.push(i%2?17:236);
  const mul=(a,b)=>{let c=0;while(b){if(b&1)c^=a;b>>>=1;a<<=1;if(a&256)a^=285;}return c;};
- let poly=[1], root=1;for(let i=0;i<26;i++){const next=Array(poly.length+1).fill(0);poly.forEach((v,j)=>{next[j]^=v;next[j+1]^=mul(v,root);});poly=next;root=mul(root,2);}
+ let poly=[1], root=1;for(let i=0;i<26;i++){const next=Array(poly.length+1).fill(0);for(let j=0;j<poly.length;j++){next[j]^=poly[j];next[j+1]^=mul(poly[j],root);}poly=next;root=mul(root,2);}
  const rem=Array(26).fill(0);for(const b of data){const f=b^rem.shift();rem.push(0);for(let j=0;j<26;j++)rem[j]^=mul(poly[j+1],f);}
  const stream=[...data,...rem].flatMap(v=>Array.from({length:8},(_,i)=>(v>>>(7-i))&1));
  const n=37,m=Array.from({length:n},()=>Array(n).fill(null));const put=(x,y,v)=>{if(x>=0&&y>=0&&x<n&&y<n)m[y][x]=v;};
