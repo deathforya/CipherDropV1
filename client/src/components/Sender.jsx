@@ -1,3 +1,4 @@
+import CodeOrbit from "./CodeOrbit";
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import io from "socket.io-client";
 import { API_URL, createSession } from "../api/api";
@@ -882,7 +883,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
               <div className="sender-code-pair">
                 <div className="sender-code-number">
                   <p className="sender-code-label-modern">Transfer code</p>
-                  <p className="sender-code-modern">{code}</p>
+                  <CodeOrbit code={code} mode="generated" />
                 </div>
                 <InviteQR url={shareUrl} />
               </div>
@@ -932,9 +933,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
             )}
 
           {status === "creating" && (
-            <div className="sender-status-pill" role="status">
-              Creating transfer code…
-            </div>
+            <CodeOrbit label="Creating transfer code…" />
           )}
 
           {status === "waiting" && (

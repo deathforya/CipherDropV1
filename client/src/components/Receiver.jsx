@@ -1,3 +1,4 @@
+import CodeOrbit from "./CodeOrbit";
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import io from "socket.io-client";
 import { API_URL, checkSession } from "../api/api";
@@ -853,10 +854,10 @@ export default function Receiver({ onBack, initialCode = "" }) {
           )}
 
           {status === "checking" && (
-            <div className="sender-status-pill" role="status">Checking transfer code…</div>
+            <CodeOrbit code={code} label="Checking transfer code…" />
           )}
           {(status === "waiting" || status === "connected") && (
-            <div className="sender-status-pill" role="status">Connecting to the sender…</div>
+            <CodeOrbit code={code} label="Connecting to the sender…" />
           )}
 
           {safetyCode && (

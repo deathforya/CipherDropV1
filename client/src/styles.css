@@ -567,3 +567,26 @@ button:disabled { cursor: default; opacity: .52; }
 .ios-install-hint{position:fixed;z-index:60;left:50%;bottom:calc(66px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);width:min(360px,calc(100% - 28px));display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:15px;background:var(--surface);color:var(--ink);box-shadow:0 8px 32px #102d2322;animation:ios-hint-enter .28s ease-out both}.ios-install-hint>img{flex:none;border-radius:9px}.ios-install-copy{display:grid;gap:3px;flex:1;min-width:0}.ios-install-copy strong{font-size:.87rem}.ios-install-copy span{font-size:.73rem;line-height:1.45;color:var(--muted)}.ios-install-copy svg{vertical-align:-3px;color:var(--green)}.ios-install-hint button{align-self:flex-start;flex:none;width:28px;height:28px;background:none;border:0;border-radius:8px;color:var(--muted);font-size:21px;line-height:1}.ios-install-hint button:hover{background:var(--wash)}@keyframes ios-hint-enter{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}@media(prefers-reduced-motion:reduce){.ios-install-hint{animation:none}}
 
 .ios-install-hint .install-action{align-self:start;width:auto;height:auto;min-height:32px;padding:5px 12px;margin-top:5px;justify-self:start;background:var(--green);color:white;font-size:.76rem;font-weight:650;line-height:1.3}.ios-install-hint .install-action:hover{background:var(--green-hover)}.install-steps{padding-left:17px;margin:5px 0 0;font-size:.73rem;line-height:1.5;color:var(--muted)}
+
+/* Glassy six-digit orbit, adapted to the existing CipherDrop palette. */
+.code-orbit{--tile:clamp(23px,5.5vw,39px);--pitch:calc(var(--tile) + 3px);display:grid;justify-items:center;gap:6px;color:var(--green);min-width:0}
+.code-orbit-stage{position:relative;width:calc(var(--pitch)*6);height:124px;display:grid;place-items:center;isolation:isolate}
+.code-orbit-tile{position:absolute;display:grid;place-items:center;width:var(--tile);height:var(--tile);border:1px solid var(--line);border-radius:9px;background:linear-gradient(145deg,var(--surface),var(--wash));box-shadow:inset 0 1px 1px #ffffff55,0 4px 12px #102d2318;color:var(--ink);font-size:clamp(.85rem,3.5vw,1.25rem);font-weight:650;font-variant-numeric:tabular-nums;transform:rotate(var(--angle)) translateX(42px) rotate(var(--counter));}
+.code-orbit-halo{position:absolute;width:104px;height:104px;border-radius:50%;border:1px solid var(--green);opacity:.24;box-shadow:0 0 20px #2ca66c33;z-index:-1}
+.code-orbit-busy .code-orbit-stage{animation:code-orbit-spin 2.2s linear infinite}
+.code-orbit-busy .code-orbit-tile>span{animation:code-orbit-counter 2.2s linear infinite}
+.code-orbit-busy .code-orbit-halo{animation:code-orbit-pulse 1.1s ease-in-out infinite alternate}
+.code-orbit-reveal .code-orbit-tile{animation:code-orbit-unfold .8s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i)*8ms)}
+.code-orbit-reveal .code-orbit-halo{animation:code-orbit-fade .8s ease both}
+.code-orbit-settled .code-orbit-stage{height:calc(var(--tile) + 8px)}
+.code-orbit-settled .code-orbit-tile{transform:translateX(calc(var(--slot)*var(--pitch)))}
+.code-orbit-settled .code-orbit-halo{opacity:0}
+.code-orbit-label{font-size:.85rem;color:var(--muted)}
+.sender-code-number .code-orbit{justify-items:start}
+@keyframes code-orbit-spin{to{transform:rotate(360deg)}}
+@keyframes code-orbit-counter{to{transform:rotate(-360deg)}}
+@keyframes code-orbit-pulse{to{opacity:.65;scale:1.12}}
+@keyframes code-orbit-unfold{0%{transform:rotate(var(--angle)) translateX(42px) rotate(var(--counter))}35%{transform:rotate(calc(var(--angle) + 145deg)) translateX(32px) rotate(var(--counter)) scale(.9)}100%{transform:translateX(calc(var(--slot)*var(--pitch)))}}
+@keyframes code-orbit-fade{to{opacity:0;scale:.6}}
+@media(max-width:480px){.sender-code-number .code-orbit{--tile:clamp(19px,5vw,27px);--pitch:calc(var(--tile) + 2px)}}
+@media(prefers-reduced-motion:reduce){.code-orbit-stage,.code-orbit-tile,.code-orbit-tile>span,.code-orbit-halo{animation:none!important}.code-orbit-reveal .code-orbit-tile{transform:translateX(calc(var(--slot)*var(--pitch)))}}
