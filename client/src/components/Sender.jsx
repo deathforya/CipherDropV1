@@ -20,6 +20,7 @@ import {
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed, formatDuration } from "../utils/format";
 import Brand from "./Brand";
+import InviteQR from "./InviteQR";
 import { transferDigest } from "../utils/integrity";
 import { sealControl, openControl, passwordProof } from "../utils/offer";
 import { FilePreview, playCompletion } from "./TransferExtras";
@@ -877,6 +878,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
                 </button>
                 {typeof navigator.share === "function" && <button type="button" className="sender-copy-btn" onClick={() => shareInvite(shareUrl)}>Share invite</button>}
               </div>
+              <InviteQR url={shareUrl} />
             </div>
           )}
 
