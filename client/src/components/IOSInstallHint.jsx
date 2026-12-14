@@ -27,7 +27,14 @@ export default function IOSInstallHint({active=true}){
  },[]);
  const dismiss=()=>{setVisible(false);try{localStorage.setItem(KEY,"1");}catch{}};
  const install=async()=>{
-  if(!prompt||platform==="ios"){setGuide(v=>!v);return;}
+  if(platform==="ios"){
+   setGuide(true);
+   if(typeof navigator.share!=="function")return;
+   setBusy(true);
+   try{await navigator.share({url:window.location.origin+"/"});}catch{/* User canceled or browser disallowed sharing; keep manual guide. */}finally{setBusy(false);}
+   return;
+  }
+  if(!prompt){setGuide(v=>!v);return;}
   setBusy(true);
   try{await prompt.prompt();const choice=await prompt.userChoice;if(choice?.outcome==="accepted")setVisible(false);else setGuide(true);}
   catch{setGuide(true);}finally{setPrompt(null);setBusy(false);}

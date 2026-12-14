@@ -29,3 +29,11 @@ test("iOS button opens manual steps",()=>{
  try{render(<IOSInstallHint/>);act(()=>jest.advanceTimersByTime(1000));fireEvent.click(screen.getByRole("button",{name:"Add to Home Screen"}));expect(screen.getByText("Tap Share (square with up arrow).")).toBeTruthy();}
  finally{ua.mockRestore();jest.useRealTimers();}
 });
+
+test("iOS invokes native share and retains manual instructions",async()=>{
+ const ua=jest.spyOn(window.navigator,"userAgent","get").mockReturnValue("iPhone");
+ const original=Object.getOwnPropertyDescriptor(navigator,"share");
+ const share=jest.fn(async()=>{});Object.defineProperty(navigator,"share",{configurable:true,value:share});jest.useFakeTimers();
+ try{render(<IOSInstallHint/>);act(()=>jest.advanceTimersByTime(1000));await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Add to Home Screen"}));});expect(share).toHaveBeenCalledWith({url:window.location.origin+"/"});expect(screen.getByText("Tap Share (square with up arrow).")).toBeTruthy();}
+ finally{if(original)Object.defineProperty(navigator,"share",original);else delete navigator.share;ua.mockRestore();jest.useRealTimers();}
+});
