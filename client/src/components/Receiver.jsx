@@ -17,7 +17,8 @@ import {
   createPeerConnection,
   detectConnectionMode,
 } from "../utils/webrtc";
-import { formatBytes, formatSpeed } from "../utils/format";
+import { formatBytes, formatSpeed, formatDuration } from "../utils/format";
+import { transferSample } from "../utils/transferProgress";
 import Brand from "./Brand";
 import { transferDigest } from "../utils/integrity";
 import { sealControl, openControl, passwordProof } from "../utils/offer";
@@ -41,6 +42,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
   const [safetyCode, setSafetyCode] = useState("");
   const [connectionMode, setConnectionMode] = useState("");
   const [speedText, setSpeedText] = useState("");
+  const [etaText, setEtaText] = useState("");
+  const sampleRef = useRef({time:0,bytes:0,speed:0});
 
   const statusRef = useRef("idle");
   const socketRef = useRef(null);
@@ -82,6 +85,9 @@ export default function Receiver({ onBack, initialCode = "" }) {
     finalizingRef.current = false;
     offerPartsRef.current = [];
     lastAckBytesRef.current = 0;
+    lastUiUpdateRef.current = 0;
+    sampleRef.current = {time:0,bytes:0,speed:0};
+    setEtaText("");
     if (finalizeTimerRef.current) {
       clearTimeout(finalizeTimerRef.current);
       finalizeTimerRef.current = null;
@@ -149,21 +155,18 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
   const updateProgressUi = useCallback((bytesReceived, totalBytes) => {
     const now = Date.now();
-    if (now - lastUiUpdateRef.current < 150 && bytesReceived < totalBytes) {
-      return;
-    }
-    lastUiUpdateRef.current = now;
-
-    const pct =
-      totalBytes > 0
-        ? Math.min(100, Math.round((bytesReceived / totalBytes) * 100))
-        : 100;
-    setProgress(pct);
-
-    const elapsedSec = (now - transferStartRef.current) / 1000;
-    if (elapsedSec > 0.2) {
-      setSpeedText(formatSpeed(bytesReceived / elapsedSec));
-    }
+    const previous = sampleRef.current;
+    if (bytesReceived <= previous.bytes && bytesReceived !== totalBytes) return;
+    const elapsed = Math.max(.001, (now - (previous.time || transferStartRef.current || now))/1000);
+    const instantaneous = (bytesReceived-previous.bytes)/elapsed;
+    const speed = previous.speed ? previous.speed*.65+instantaneous*.35 : instantaneous;
+    sampleRef.current = {time:now,bytes:bytesReceived,speed};
+    const sample = transferSample(bytesReceived,totalBytes,speed);
+    setProgress(sample.percent);
+    setSpeedText(sample.verifying ? "" : formatSpeed(sample.speed));
+    setEtaText(sample.verifying ? "Verifying integrity…" : sample.speed>0 ? "~"+formatDuration(sample.eta)+" left" : "");
+    const channel = dataChannelRef.current;
+    if (channel?.readyState === "open") channel.send(JSON.stringify({type:"received-bytes",bytes:sample.bytes,speed:sample.speed}));
   }, []);
 
   const flushOrderedChunks = useCallback(() => {
@@ -182,9 +185,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
       transferStartRef.current = Date.now();
     }
 
-    const expectedSize = fileMetaRef.current?.size || 0;
-    updateProgressUi(receivedBytesRef.current, expectedSize);
-  }, [updateProgressUi]);
+  }, []);
 
   const processEncryptedPayload = useCallback(
     async (seq, payload) => {
@@ -210,15 +211,17 @@ export default function Receiver({ onBack, initialCode = "" }) {
       flushOrderedChunks();
       const drainedBytes = receivedBytesRef.current;
       await receiveStoreRef.current?.drain();
-      if (!cancelledRef.current && generation === generationRef.current && drainedBytes - lastAckBytesRef.current >= 256 * 1024) {
-        const channel = dataChannelRef.current;
-        if (channel?.readyState === "open") {
-          lastAckBytesRef.current = drainedBytes;
-          channel.send(JSON.stringify({ type: "received-bytes", bytes: lastAckBytesRef.current }));
+      if (!cancelledRef.current && generation === generationRef.current && drainedBytes > lastAckBytesRef.current) {
+        const now=Date.now();
+        const total=fileMetaRef.current?.size || 0;
+        if (now-lastUiUpdateRef.current >= 100 || drainedBytes===total || drainedBytes-lastAckBytesRef.current>=1024*1024) {
+          lastUiUpdateRef.current=now;
+          lastAckBytesRef.current=drainedBytes;
+          updateProgressUi(drainedBytes,total);
         }
       }
     },
-    [flushOrderedChunks]
+    [flushOrderedChunks, updateProgressUi]
   );
 
   const finalizeDownload = useCallback(async (done) => {
@@ -261,6 +264,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
 
     setProgress(100);
     setSpeedText("");
+    setEtaText("");
     updateStatus("completed");
     playCompletion();
     finalizeTimerRef.current = setTimeout(() => {
@@ -805,7 +809,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
                 <div className="receiver-progress-fill-modern" style={{ width: `${progress}%` }} />
               </div>
               <p className="receiver-progress-text-modern">
-                {progress}% received{speedText ? ` · ${speedText}` : ""}
+                {progress}% received{speedText ? ` · ${speedText}` : ""}{etaText ? ` · ${etaText}` : ""}
               </p>
             </div>
           )}

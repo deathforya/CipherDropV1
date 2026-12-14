@@ -19,6 +19,7 @@ import {
   detectConnectionMode,
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed, formatDuration } from "../utils/format";
+import { transferSample } from "../utils/transferProgress";
 import Brand from "./Brand";
 import InviteQR from "./InviteQR";
 import { transferDigest } from "../utils/integrity";
@@ -173,12 +174,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
     workerPoolRef.current = pool;
 
     const windowSize = Math.max(2, pool.size * 2);
-    const startTime = Date.now();
     let sentBytes = 0;
-    let lastUiUpdate = 0;
-    let lastSampleTime = startTime;
-    let lastSampleBytes = 0;
-    let smoothedSpeed = 0;
 
     const encryptSliceAt = async (chunkIdx) => {
       const offset = chunkIdx * chunkSize;
@@ -218,28 +214,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         await sendWithBackpressure(channel, frame);
 
         sentBytes += size;
-        const now = Date.now();
-        if (now - lastUiUpdate >= 150 || sentBytes === totalBytes) {
-          lastUiUpdate = now;
-          const pct = totalBytes === 0 ? 100 : Math.min(100, Math.round((sentBytes / totalBytes) * 100));
-          const sampleSeconds = (now - lastSampleTime) / 1000;
-          if (sampleSeconds >= 0.15 || (sentBytes === totalBytes && sampleSeconds > 0)) {
-            const sampleSpeed = (sentBytes - lastSampleBytes) / sampleSeconds;
-            smoothedSpeed = smoothedSpeed ? smoothedSpeed * 0.65 + sampleSpeed * 0.35 : sampleSpeed;
-            lastSampleTime = now;
-            lastSampleBytes = sentBytes;
-          }
-          const bytesPerSec = smoothedSpeed;
-          const remainingBytes = totalBytes - sentBytes;
-          const etaSec = bytesPerSec > 0 ? remainingBytes / bytesPerSec : 0;
 
-          setSentBytes(sentBytes);
-          setProgress(pct);
-          setTransferStats({
-            speed: formatSpeed(bytesPerSec),
-            eta: bytesPerSec > 0 && remainingBytes > 0 ? formatDuration(etaSec) : "",
-          });
-        }
       }
     } finally {
       // Prevent unhandled promise rejections if loop exits early on error/cancel
@@ -263,9 +238,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
         totalChunks,
       })
     );
-    setSentBytes(totalBytes);
-    setProgress(100);
-    setTransferStats((prev) => ({ ...prev, eta: "" }));
+    // Progress is updated exclusively by receiver confirmations.
 
     ackTimeoutRef.current = setTimeout(() => {
       if (statusRef.current === "transferring") {
@@ -436,10 +409,19 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
           }
           if (msg.type === "decline" && statusRef.current === "approval") { setError("Receiver declined the transfer."); updateStatus("error"); cleanupConnections(true); return; }
           if (msg.type === "received-bytes" && Number.isSafeInteger(msg.bytes) && msg.bytes >= 0 && msg.bytes <= targetFile.size) {
-            receiverBytesRef.current = Math.max(receiverBytesRef.current ?? 0, msg.bytes);
+            if (msg.bytes < (receiverBytesRef.current ?? 0)) return;
+            receiverBytesRef.current = msg.bytes;
+            if (statusRef.current === "transferring") {
+              const sample = transferSample(msg.bytes, targetFile.size, msg.speed);
+              setSentBytes(sample.bytes);
+              setProgress(sample.percent);
+              setTransferStats({ speed: sample.verifying ? "" : formatSpeed(sample.speed), eta: sample.verifying ? "Verifying" : sample.speed > 0 ? formatDuration(sample.eta) : "" });
+            }
           }
           if (msg.type === "ack" && statusRef.current === "transferring") {
             playCompletion();
+            setSentBytes(targetFile.size);
+            setTransferStats({speed:"",eta:""});
             updateStatus("completed");
             setProgress(100);
             cleanupConnections(true);
@@ -939,7 +921,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
               <p className="sender-progress-text">
                 {progress === 100 ? "Confirming delivery…" : progress + "% Complete"}
                 {transferStats.speed ? ` • ${transferStats.speed}` : ""}
-                {transferStats.eta ? ` • ~${transferStats.eta} left` : ""}
+                {transferStats.eta === "Verifying" ? " • Verifying integrity…" : transferStats.eta ? ` • ~${transferStats.eta} left` : ""}
               </p>
             </div>
           )}
