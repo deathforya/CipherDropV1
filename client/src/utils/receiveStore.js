@@ -15,12 +15,14 @@ export async function createReceiveStore(expectedSize) {
   }
   let parts = [], blocks = [], bytes = 0, pending = 0, closed = false;
   let chain = Promise.resolve();
+  let diskBytes = 0;
+  let disposed = false;
   const flush = () => {
     if (!parts.length) return;
     const block = new Blob(parts);
     parts = [];
     pending = 0;
-    if (writer) chain = chain.then(() => writer.write(block));
+    if (handle) chain = chain.then(async () => { if (disposed) throw new Error("Receive storage disposed."); await writer.write(block); diskBytes += block.size; });
     else blocks.push(block);
     chain.catch(() => {});
   };
@@ -33,6 +35,23 @@ export async function createReceiveStore(expectedSize) {
       if (pending >= BLOCK) flush();
     },
     async drain() { await chain; },
+    snapshot(start,end,type) {
+      if (closed || start<0 || end>bytes || end<start) return Promise.reject(new Error("Invalid receive snapshot."));
+      flush();
+      if (!handle) return Promise.resolve(new Blob(blocks).slice(start,end,type));
+      let result;
+      const task=chain.then(async()=>{
+        if(disposed)throw new Error("Receive storage disposed.");
+        await writer.close(); writer=undefined;
+        const file=await handle.getFile();
+        // Copy the completed range into an independent Blob before reopening the file.
+        const pieces=[];
+        for(let p=start;p<end;p+=BLOCK)pieces.push(await file.slice(p,Math.min(p+BLOCK,end)).arrayBuffer());
+        result=new Blob(pieces,{type});
+        writer=await handle.createWritable({keepExistingData:true}); await writer.seek(diskBytes);
+      });
+      chain=task;chain.catch(()=>{});return task.then(()=>result);
+    },
     async finish(type) {
       if (closed || bytes !== expectedSize) throw new Error("Incomplete transfer.");
       flush();
@@ -51,6 +70,7 @@ export async function createReceiveStore(expectedSize) {
     },
     async dispose() {
       closed = true;
+      disposed = true;
       parts = []; blocks = [];
       await chain.catch(() => {});
       if (writer) await writer.abort().catch(() => {});

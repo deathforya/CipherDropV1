@@ -42,18 +42,22 @@ export async function unpackTransfer(blob, meta) {
   const length = new DataView(await blob.slice(0, 4).arrayBuffer()).getUint32(0);
   if (!length || length > MAX_MANIFEST_BYTES || length > blob.size - 4) throw new Error("Invalid batch manifest length.");
   const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await blob.slice(4, 4 + length).arrayBuffer()));
+  return validateManifest(manifest,4+length,blob.size).map(item=>({name:item.name,blob:blob.slice(item.start,item.end,item.type)}));
+}
+
+export function validateManifest(manifest, headerBytes, totalBytes) {
   if (!Array.isArray(manifest) || !manifest.length || manifest.length > MAX_BATCH_FILES) throw new Error("Invalid file manifest.");
-  let offset = 4 + length;
+  let offset = headerBytes;
   const files = manifest.map(item => {
     if (!item || typeof item.name !== "string" || !item.name || typeof item.type !== "string" ||
-        !Number.isSafeInteger(item.size) || item.size < 0 || item.size > blob.size - offset) {
+        !Number.isSafeInteger(item.size) || item.size < 0 || item.size > totalBytes - offset) {
       throw new Error("Invalid file metadata in batch.");
     }
     const name = Array.from(item.name, char => char.charCodeAt(0) < 32 || char === "/" || char === "\\" ? "_" : char).join("");
-    const fileBlob = blob.slice(offset, offset + item.size, item.type);
+    const start=offset;
     offset += item.size;
-    return { name, blob: fileBlob };
+    return { name, type:item.type, start, end:offset };
   });
-  if (offset !== blob.size) throw new Error("Batch size does not match its manifest.");
+  if (offset !== totalBytes) throw new Error("Batch size does not match its manifest.");
   return files;
 }

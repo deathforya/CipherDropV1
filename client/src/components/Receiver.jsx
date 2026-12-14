@@ -23,7 +23,7 @@ import Brand from "./Brand";
 import { transferDigest } from "../utils/integrity";
 import { sealControl, openControl, passwordProof } from "../utils/offer";
 import { playCompletion, downloadZip } from "./TransferExtras";
-import { BATCH_TYPE, unpackTransfer } from "../utils/batch";
+import { BATCH_TYPE, unpackTransfer, validateManifest } from "../utils/batch";
 import { createReceiveStore } from "../utils/receiveStore";
 
 export default function Receiver({ onBack, initialCode = "" }) {
@@ -38,6 +38,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
   const [receivedFileName, setReceivedFileName] = useState("");
   const [receivedFileSize, setReceivedFileSize] = useState(0);
   const [downloads, setDownloads] = useState([]);
+  const downloadUrlsRef = useRef([]);
+  const earlyFileRef = useRef({manifest:null,index:0,busy:false});
   const [zipBusy, setZipBusy] = useState(false);
   const [safetyCode, setSafetyCode] = useState("");
   const [connectionMode, setConnectionMode] = useState("");
@@ -84,6 +86,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     generationRef.current++;
     finalizingRef.current = false;
     offerPartsRef.current = [];
+    earlyFileRef.current = {manifest:null,index:0,busy:false};
     lastAckBytesRef.current = 0;
     lastUiUpdateRef.current = 0;
     sampleRef.current = {time:0,bytes:0,speed:0};
@@ -149,9 +152,39 @@ export default function Receiver({ onBack, initialCode = "" }) {
     };
   }, [cleanupConnections]);
 
-  useEffect(() => {
-    return () => downloads.forEach(item => URL.revokeObjectURL(item.url));
-  }, [downloads]);
+  const clearDownloadUrls = useCallback(() => {
+    downloadUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+    downloadUrlsRef.current = [];
+  }, []);
+  useEffect(() => () => clearDownloadUrls(), [clearDownloadUrls]);
+
+  const publishCompletedFiles = useCallback(async () => {
+    const state=earlyFileRef.current,store=receiveStoreRef.current,generation=generationRef.current;
+    if(!store || state.busy || cancelledRef.current || fileMetaRef.current?.type!==BATCH_TYPE) return;
+    state.busy=true;
+    try {
+      if(!state.manifest){
+        if(receivedBytesRef.current<4)return;
+        const prefix=await store.snapshot(0,4,"");
+        const length=new DataView(await prefix.arrayBuffer()).getUint32(0);
+        if(!length||length>256*1024||length+4>fileMetaRef.current.size)throw new Error("Invalid batch manifest.");
+        if(receivedBytesRef.current<length+4)return;
+        const header=await store.snapshot(4,4+length,"");
+        const entries=JSON.parse(await header.text());
+        state.manifest=validateManifest(entries,length+4,fileMetaRef.current.size);
+      }
+      while(state.index<state.manifest.length){
+        const entry=state.manifest[state.index];
+        if(receivedBytesRef.current<entry.end || finalizingRef.current)return;
+        if(entry.end-entry.start>32*1024*1024){state.index++;continue;}
+        const blob=await store.snapshot(entry.start,entry.end,entry.type);
+        if(cancelledRef.current||generation!==generationRef.current||finalizingRef.current)return;
+        const url=URL.createObjectURL(blob); downloadUrlsRef.current.push(url);
+        const item={name:entry.name,size:blob.size,url};state.index++;
+        setDownloads(previous=>[...previous,item]);
+      }
+    } finally {state.busy=false;}
+  }, []);
 
   const updateProgressUi = useCallback((bytesReceived, totalBytes) => {
     const now = Date.now();
@@ -218,10 +251,11 @@ export default function Receiver({ onBack, initialCode = "" }) {
           lastUiUpdateRef.current=now;
           lastAckBytesRef.current=drainedBytes;
           updateProgressUi(drainedBytes,total);
+          await publishCompletedFiles();
         }
       }
     },
-    [flushOrderedChunks, updateProgressUi]
+    [flushOrderedChunks, updateProgressUi, publishCompletedFiles]
   );
 
   const finalizeDownload = useCallback(async (done) => {
@@ -244,7 +278,8 @@ export default function Receiver({ onBack, initialCode = "" }) {
       if (cancelledRef.current || dataChannelRef.current !== channel) return;
       retainedStoreRef.current = store;
       receiveStoreRef.current = null;
-      setDownloads(files.map(file => ({ name: file.name, size: file.blob.size, url: URL.createObjectURL(file.blob) })));
+      const completed = files.map(file => { const url=URL.createObjectURL(file.blob);downloadUrlsRef.current.push(url);return {name:file.name,size:file.blob.size,url}; });
+      setDownloads(completed);
     } catch (err) {
       if (cancelledRef.current || dataChannelRef.current !== channel) return;
       setError("Could not read the received files: " + err.message);
@@ -506,6 +541,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
       setProgress(0);
       retainedStoreRef.current?.dispose().catch(() => {});
       retainedStoreRef.current = null;
+      clearDownloadUrls();
       setDownloads([]);
       setSafetyCode("");
       setConnectionMode("");
@@ -697,6 +733,7 @@ export default function Receiver({ onBack, initialCode = "" }) {
     setProgress(0);
     retainedStoreRef.current?.dispose().catch(() => {});
     retainedStoreRef.current = null;
+    clearDownloadUrls();
     setDownloads([]);
     setError("");
     setReceivedFileName("");
@@ -819,9 +856,10 @@ export default function Receiver({ onBack, initialCode = "" }) {
               {downloads.length === 1 ? downloads[0].name + " is ready." : downloads.length + " files are ready."}
             </div>
           )}
-          {status === "completed" && (
+          {(status === "completed" || (status === "receiving" && downloads.length > 0)) && (
             <div className="transfer-queue receiver-downloads">
-              {downloads.length > 1 && <button className="receiver-primary-btn" disabled={zipBusy} onClick={saveAll}>{zipBusy ? "Preparing ZIP…" : "Download all as ZIP"}</button>}
+              {status === "receiving" && <p className="receiver-progress-text-modern">Completed files are ready to save. Full batch verification is pending.</p>}
+              {status === "completed" && downloads.length > 1 && <button className="receiver-primary-btn" disabled={zipBusy} onClick={saveAll}>{zipBusy ? "Preparing ZIP…" : "Download all as ZIP"}</button>}
               {downloads.map(item => (
                 <a key={item.url} className="sender-file-card transfer-download" href={item.url} download={item.name} aria-label={"Download " + item.name}>
                   <div className="sender-file-icon" aria-hidden="true">↓</div>
