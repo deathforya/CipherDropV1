@@ -63,8 +63,8 @@ export default function App() {
       transitionTimer.current = setTimeout(() => {
         setTransition(null);
         busy.current = false;
-      }, 420);
-    }, 760);
+      }, 380);
+    }, 620);
   };
 
   const handleBack = () => {
@@ -85,33 +85,18 @@ export default function App() {
   );
 
   return (
-    <div className={"whirlpool-stage" + (transition ? " whirlpool-" + transition.phase + " whirlpool-" + transition.target : "")}>
-      <div className="whirlpool-page" inert={transition?.phase === "suck" ? true : undefined}>{content}</div>
+    <div className={"motion-stage" + (transition ? " motion-" + transition.phase + " motion-" + transition.target : "")}>
+      <div className="motion-page" inert={transition?.phase === "suck" ? true : undefined}>{content}</div>
       {transition && (
-        <div className="whirlpool-overlay" aria-hidden="true">
-          <svg viewBox="-250 -250 500 500" className="whirlpool-water">
-            <defs>
-              <linearGradient id="whirlpool-stream" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#a4d5bb" stopOpacity="0" />
-                <stop offset=".35" stopColor="#73b69a" stopOpacity=".55" />
-                <stop offset=".7" stopColor="#eafff4" stopOpacity=".9" />
-                <stop offset="1" stopColor="#31785e" stopOpacity=".8" />
-              </linearGradient>
-              <radialGradient id="whirlpool-depth">
-                <stop offset="0" stopColor="#123e30" stopOpacity=".85" />
-                <stop offset=".23" stopColor="#286b51" stopOpacity=".56" />
-                <stop offset=".58" stopColor="#9acdb2" stopOpacity=".22" />
-                <stop offset="1" stopColor="#c4e5d2" stopOpacity="0" />
-              </radialGradient>
-            </defs>
-            <circle r="240" fill="url(#whirlpool-depth)" />
-            {[0, 60, 120, 180, 240, 300].map(angle => (
-              <g key={angle} transform={"rotate(" + angle + ")"}>
-                <path d="M -232 -65 C -125 -250 135 -217 190 -63 C 240 75 98 174 -24 131 C -120 95 -105 -27 -31 -48 C 29 -69 71 -7 39 29 C 24 47 -10 42 -13 12 C -15 0 -3 -4 0 0" fill="none" stroke="url(#whirlpool-stream)" strokeWidth="22" strokeLinecap="round" />
-                <path d="M -232 -65 C -125 -250 135 -217 190 -63 C 240 75 98 174 -24 131 C -120 95 -105 -27 -31 -48 C 29 -69 71 -7 39 29 C 24 47 -10 42 -13 12 C -15 0 -3 -4 0 0" fill="none" stroke="#f1fff8" strokeOpacity=".63" strokeWidth="2" />
-              </g>
+        <div className="motion-overlay" aria-hidden="true">
+          <div className="motion-portal">
+            <span className="motion-halo" />
+            <span className="motion-halo motion-halo-second" />
+            <span className="motion-orb"><span>{transition.target === "sender" ? "↑" : "↓"}</span></span>
+            {["PDF", "IMG", "ZIP"].map((label, index) => (
+              <span className="motion-token" style={{ "--token-index": index }} key={label}><i />{label}</span>
             ))}
-          </svg>
+          </div>
         </div>
       )}
     </div>

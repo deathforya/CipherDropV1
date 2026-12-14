@@ -20,6 +20,7 @@ import {
 } from "../utils/webrtc";
 import { formatBytes, formatSpeed, formatDuration } from "../utils/format";
 import Brand from "./Brand";
+import TransferMotion from "./TransferMotion";
 import { createTransferPayload, fileKey, fileProgress, MAX_BATCH_FILES, MAX_TRANSFER_BYTES } from "../utils/batch";
 
 const DEFAULT_SESSION_DURATION = 3 * 60; // 3 minutes in seconds
@@ -738,7 +739,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
               />
 
               <div className="sender-upload-content">
-                <div className="sender-upload-icon-circle" aria-hidden="true">↑</div>
+                <TransferMotion mode="select" files={files} />
                 <h2 className="sender-upload-title">Drop files or browse</h2>
                 <p className="sender-upload-meta">Up to 100 files · 1 GB total</p>
               </div>
@@ -853,6 +854,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
           {status === "transferring" && (
             <div className="sender-progress-modern">
+              <TransferMotion mode="sending" files={files} activeIndex={activeIndex} progress={progress} />
               <div className="sender-progress-track liquid-track" role="progressbar" aria-label="Total transfer progress" aria-valuenow={progress}>
                 <div
                   className="sender-progress-fill-modern"
@@ -869,6 +871,7 @@ export default function Sender({ onBack, onSessionCreated, sessionCreatedAt }) {
 
           {status === "completed" && (
             <div className="sender-success-modern" role="status">
+              <TransferMotion mode="success" files={files} />
               {files.length === 1 ? "File sent and verified." : "All files sent and verified."}
             </div>
           )}

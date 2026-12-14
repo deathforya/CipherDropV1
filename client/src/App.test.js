@@ -24,12 +24,12 @@ describe("CipherDrop App", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /send files/i }));
     expect(screen.getByRole("heading", { name: /send files directly/i, hidden: true })).toBeInTheDocument();
-    act(() => jest.advanceTimersByTime(1180));
+    act(() => jest.advanceTimersByTime(1000));
     expect(screen.getByRole("heading", { name: /^send files$/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /back/i }));
     fireEvent.click(screen.getByRole("button", { name: /receive files/i }));
-    act(() => jest.advanceTimersByTime(1180));
+    act(() => jest.advanceTimersByTime(1000));
     expect(screen.getByLabelText(/transfer code/i)).toBeInTheDocument();
     } finally { jest.useRealTimers(); }
   });
